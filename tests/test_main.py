@@ -6,7 +6,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from main import (calcula_score, viola_regla_dias, buscar_candidatas, registrar_eleccion,
                   buscar_comida, crear_comida, guardar_comidas, cargar_comidas, quitar_comida,
-                  ajustar_preferencia, gusto_efectivo, resumen_semana)
+                  ajustar_preferencia, gusto_efectivo, resumen_semana,
+                  clave_ingrediente, apuntar_faltan, apuntar_tengo, ingredientes_que_faltan,
+                  lista_compra)
 
 
 def plato(nombre="x", momento="cena", saciedad=2, tiempo=1, esfuerzo=1, gusto=8):
@@ -106,6 +108,43 @@ def test_gusto_efectivo():
     comidas = [plato("a", gusto=8), plato("b", gusto=7)]
     c = buscar_candidatas(comidas, [], "cena", 2, 2, 2, "2026-12-13", True, preferencias={"b": 1.5})
     assert [x[0]["nombre"] for x in c] == ["b", "a"]
+
+
+def test_clave_ingrediente():
+    assert clave_ingrediente("Huevos") == clave_ingrediente("huevo") == "huevo"
+    assert clave_ingrediente("  Jamón   York ") == "jamon york"
+    assert clave_ingrediente("patatas") == clave_ingrediente("patata")
+    assert clave_ingrediente("pan") == "pan" and clave_ingrediente("atún") == "atun"
+    assert clave_ingrediente("jamón") != clave_ingrediente("jamón york")
+
+
+def test_apuntar_faltan_y_tengo():
+    despensa = {"faltan": []}
+    assert apuntar_faltan(despensa, ["huevos", "leche"]) == ["huevos", "leche"]
+    assert apuntar_faltan(despensa, ["Huevo"]) == []          # ya estaba (singular/plural)
+    assert apuntar_tengo(despensa, ["HUEVO", "pan"]) == ["huevos"]
+    assert despensa["faltan"] == ["leche"]
+
+
+def test_platos_con_faltantes_van_al_final():
+    comidas = [plato("tortilla", gusto=10) | {"ingredientes": ["huevos", "patatas"]},
+               plato("pasta", gusto=6) | {"ingredientes": ["pasta"]},
+               plato("sin lista", gusto=5)]
+    c = buscar_candidatas(comidas, [], "cena", 2, 2, 2, "2026-12-13", True, faltan=["huevo"])
+    assert [x[0]["nombre"] for x in c] == ["pasta", "sin lista", "tortilla"]   # no se quita, va al final
+    c = buscar_candidatas(comidas, [], "cena", 2, 2, 2, "2026-12-13", True)
+    assert c[0][0]["nombre"] == "tortilla"
+    assert ingredientes_que_faltan(comidas[0], ["Huevos"]) == ["huevos"]
+    assert ingredientes_que_faltan(comidas[2], ["huevos"]) == []
+
+
+def test_lista_compra():
+    comidas = [plato("a") | {"ingredientes": ["huevos", "pan"]},
+               plato("b") | {"ingredientes": ["huevo"]},
+               plato("c") | {"ingredientes": ["pan"]},
+               plato("d") | {"ingredientes": ["huevos"]}]
+    lista = lista_compra(comidas, ["pan", "Huevos", "sal"])
+    assert [(i, len(p)) for i, p in lista] == [("Huevos", 3), ("pan", 2), ("sal", 0)]
 
 
 def test_buscar_y_crear_comida():

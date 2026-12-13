@@ -121,10 +121,59 @@ def interpretar_descripcion(texto, ahora=None):
     return resultado
 
 
+# ---------- frases sobre la despensa ----------
+# "se acabaron los huevos" -> ("falta", ["huevos"])
+# "he comprado leche y pan" -> ("tengo", ["leche", "pan"])
+# si la frase no va de eso, devuelve None (y se trata como frase de comida)
+
+PATRON_FALTA = re.compile(
+    r"(?:\bse (?:me |nos )?(?:ha|han) acabado|\bse (?:me |nos )?acab(?:o|ó|aron)"
+    r"|\bno (?:me |nos )?(?:queda|quedan|hay)(?: m[aá]s)?|\b(?:me|nos) faltan?|^faltan?"
+    r"|\b(?:estoy|estamos) sin)\s+(?P<cosas>.+)"
+)
+PATRON_TENGO = re.compile(
+    r"(?:\bya (?:tengo|tenemos|hay)|\bhe comprado|\bhemos comprado|\bcompr(?:e|é|amos))\s+(?P<cosas>.+)"
+)
+
+# si lo que "falta" es una de estas palabras, la frase va de como estas, no de la despensa
+# ("no hay prisa", "me falta tiempo", "no tengo ganas")
+PALABRAS_DE_ANIMO = re.compile(r"\b(hambre|apetito|prisa|tiempo|ganas|energ[ií]a|fuerzas?|sue[nñ]o|paciencia)\b")
+
+ARTICULOS = re.compile(r"^(?:el|la|los|las|un|una|unos|unas|del|de|algo de|nada de|m[aá]s)\s+")
+FINALES = re.compile(r"\s+(?:en casa|en la nevera|en la despensa|en el frigo|en el congelador|ya|otra vez)$")
+
+
+def separar_cosas(texto):
+    texto = re.sub(r"[.!?¡¿;:]+", ",", texto)
+    trozos = re.split(r",|\by\b|\be\b", texto)
+    cosas = []
+    for trozo in trozos:
+        trozo = " ".join(trozo.split())
+        trozo = FINALES.sub("", ARTICULOS.sub("", trozo)).strip()
+        if trozo:
+            cosas.append(trozo)
+    return cosas
+
+
+def interpretar_despensa(texto):
+    texto = " ".join(texto.lower().split())
+    for tipo, patron in (("falta", PATRON_FALTA), ("tengo", PATRON_TENGO)):
+        encontrado = patron.search(texto)
+        if not encontrado:
+            continue
+        cosas = encontrado.group("cosas")
+        if PALABRAS_DE_ANIMO.search(cosas):
+            return None
+        cosas = separar_cosas(cosas)
+        if cosas:
+            return tipo, cosas
+    return None
+
+
 # para probarlo a mano: py interpretar.py
 if __name__ == "__main__":
     while True:
         frase = input("Frase (Enter para salir): ")
         if not frase:
             break
-        print(interpretar_descripcion(frase))
+        print(interpretar_despensa(frase) or interpretar_descripcion(frase))

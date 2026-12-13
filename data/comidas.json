@@ -5,7 +5,11 @@
         "saciedad": 2,
         "tiempo": 1,
         "esfuerzo": 1,
-        "gusto": 8
+        "gusto": 8,
+        "ingredientes": [
+            "pan",
+            "jamón"
+        ]
     },
     {
         "nombre": "tostada de pavo",
@@ -13,7 +17,11 @@
         "saciedad": 2,
         "tiempo": 1,
         "esfuerzo": 1,
-        "gusto": 9
+        "gusto": 9,
+        "ingredientes": [
+            "pan",
+            "pavo"
+        ]
     },
     {
         "nombre": "tostada de jamón york",
@@ -21,7 +29,11 @@
         "saciedad": 2,
         "tiempo": 1,
         "esfuerzo": 1,
-        "gusto": 8
+        "gusto": 8,
+        "ingredientes": [
+            "pan",
+            "jamón york"
+        ]
     },
     {
         "nombre": "pancakes",
@@ -29,7 +41,12 @@
         "saciedad": 3,
         "tiempo": 3,
         "esfuerzo": 2,
-        "gusto": 10
+        "gusto": 10,
+        "ingredientes": [
+            "harina",
+            "huevos",
+            "leche"
+        ]
     },
     {
         "nombre": "arroz con kebab",
@@ -37,7 +54,11 @@
         "saciedad": 3,
         "tiempo": 1,
         "esfuerzo": 1,
-        "gusto": 10
+        "gusto": 10,
+        "ingredientes": [
+            "arroz",
+            "carne de kebab"
+        ]
     },
     {
         "nombre": "filete empanado",
@@ -45,7 +66,12 @@
         "saciedad": 2,
         "tiempo": 2,
         "esfuerzo": 1,
-        "gusto": 10
+        "gusto": 10,
+        "ingredientes": [
+            "filetes",
+            "pan rallado",
+            "huevos"
+        ]
     },
     {
         "nombre": "lasaña",
@@ -53,7 +79,13 @@
         "saciedad": 3,
         "tiempo": 2,
         "esfuerzo": 3,
-        "gusto": 9
+        "gusto": 9,
+        "ingredientes": [
+            "placas de lasaña",
+            "carne picada",
+            "tomate",
+            "queso"
+        ]
     },
     {
         "nombre": "macarrones",
@@ -61,7 +93,11 @@
         "saciedad": 3,
         "tiempo": 1,
         "esfuerzo": 1,
-        "gusto": 8
+        "gusto": 8,
+        "ingredientes": [
+            "macarrones",
+            "tomate"
+        ]
     },
     {
         "nombre": "espaguettis",
@@ -69,7 +105,11 @@
         "saciedad": 3,
         "tiempo": 1,
         "esfuerzo": 1,
-        "gusto": 9
+        "gusto": 9,
+        "ingredientes": [
+            "espaguetis",
+            "tomate"
+        ]
     },
     {
         "nombre": "espaguettis carbonara",
@@ -77,7 +117,13 @@
         "saciedad": 3,
         "tiempo": 1,
         "esfuerzo": 1,
-        "gusto": 9
+        "gusto": 9,
+        "ingredientes": [
+            "espaguetis",
+            "bacon",
+            "nata",
+            "queso"
+        ]
     },
     {
         "nombre": "lentejas",
@@ -85,7 +131,10 @@
         "saciedad": 3,
         "tiempo": 3,
         "esfuerzo": 1,
-        "gusto": 8
+        "gusto": 8,
+        "ingredientes": [
+            "lentejas"
+        ]
     },
     {
         "nombre": "pescado",
@@ -93,7 +142,10 @@
         "saciedad": 2,
         "tiempo": 1,
         "esfuerzo": 1,
-        "gusto": 7
+        "gusto": 7,
+        "ingredientes": [
+            "pescado"
+        ]
     },
     {
         "nombre": "filete a la plancha",
@@ -101,7 +153,10 @@
         "saciedad": 2,
         "tiempo": 1,
         "esfuerzo": 1,
-        "gusto": 8
+        "gusto": 8,
+        "ingredientes": [
+            "filetes"
+        ]
     },
     {
         "nombre": "fajitas",
@@ -109,7 +164,12 @@
         "saciedad": 2,
         "tiempo": 1,
         "esfuerzo": 1,
-        "gusto": 9
+        "gusto": 9,
+        "ingredientes": [
+            "tortillas de trigo",
+            "pollo",
+            "pimiento"
+        ]
     },
     {
         "nombre": "bocadillo de atún",
@@ -117,7 +177,11 @@
         "saciedad": 1,
         "tiempo": 1,
         "esfuerzo": 1,
-        "gusto": 7
+        "gusto": 7,
+        "ingredientes": [
+            "pan",
+            "atún"
+        ]
     },
     {
         "nombre": "bocadillo de lomo embuchado",
@@ -125,7 +189,11 @@
         "saciedad": 2,
         "tiempo": 1,
         "esfuerzo": 1,
-        "gusto": 7
+        "gusto": 7,
+        "ingredientes": [
+            "pan",
+            "lomo embuchado"
+        ]
     },
     {
         "nombre": "bocadillo de tortilla",
@@ -133,7 +201,12 @@
         "saciedad": 3,
         "tiempo": 1,
         "esfuerzo": 1,
-        "gusto": 10
+        "gusto": 10,
+        "ingredientes": [
+            "pan",
+            "huevos",
+            "patatas"
+        ]
     },
     {
         "nombre": "tortilla",
@@ -141,7 +214,11 @@
         "saciedad": 2,
         "tiempo": 1,
         "esfuerzo": 1,
-        "gusto": 9
+        "gusto": 9,
+        "ingredientes": [
+            "huevos",
+            "patatas"
+        ]
     },
     {
         "nombre": "bocadillo de pavo",
@@ -149,7 +226,11 @@
         "saciedad": 2,
         "tiempo": 1,
         "esfuerzo": 1,
-        "gusto": 8
+        "gusto": 8,
+        "ingredientes": [
+            "pan",
+            "pavo"
+        ]
     },
     {
         "nombre": "sandwich",
@@ -157,7 +238,12 @@
         "saciedad": 3,
         "tiempo": 1,
         "esfuerzo": 1,
-        "gusto": 7
+        "gusto": 7,
+        "ingredientes": [
+            "pan de molde",
+            "jamón york",
+            "queso"
+        ]
     },
     {
         "nombre": "pizza",
@@ -165,7 +251,10 @@
         "saciedad": 3,
         "tiempo": 2,
         "esfuerzo": 2,
-        "gusto": 10
+        "gusto": 10,
+        "ingredientes": [
+            "pizza"
+        ]
     },
     {
         "nombre": "tostada de paté tapa negra",
@@ -173,7 +262,11 @@
         "saciedad": 2,
         "tiempo": 1,
         "esfuerzo": 1,
-        "gusto": 8
+        "gusto": 8,
+        "ingredientes": [
+            "pan",
+            "paté"
+        ]
     },
     {
         "nombre": "tostada de paté de atún",
@@ -181,6 +274,10 @@
         "saciedad": 2,
         "tiempo": 1,
         "esfuerzo": 1,
-        "gusto": 8
+        "gusto": 8,
+        "ingredientes": [
+            "pan",
+            "paté de atún"
+        ]
     }
 ]

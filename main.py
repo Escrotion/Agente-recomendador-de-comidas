@@ -1,4 +1,5 @@
 import json
+import unicodedata
 from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
@@ -9,6 +10,7 @@ CARPETA_BASE = Path(__file__).resolve().parent
 RUTA_COMIDAS = CARPETA_BASE / "data" / "comidas.json"
 RUTA_HISTORIAL = CARPETA_BASE / "data" / "historial.json"
 RUTA_PREFERENCIAS = CARPETA_BASE / "data" / "preferencias.json"
+RUTA_DESPENSA = CARPETA_BASE / "data" / "despensa.json"
 DIAS_MINIMOS = 3
 # aprendizaje de gustos: cuanto sube un plato al elegirlo, cuanto baja al descartarlo
 # y hasta donde puede llegar el ajuste
@@ -63,6 +65,63 @@ def gusto_efectivo(comida, preferencias=None):
     ajuste = (preferencias or {}).get(comida["nombre"], 0)
     return max(1, min(10, comida["gusto"] + ajuste))
 
+# ---------- ingredientes y despensa ----------
+# cada plato puede tener "ingredientes": ["huevos", "patatas"] (solo los importantes)
+# data/despensa.json guarda solo lo que FALTA: {"faltan": ["huevos"]}
+
+# convierte un ingrediente en una clave para comparar:
+# minusculas, sin tildes, sin espacios de mas y en singular simple
+# ("Huevos" = "huevo", "Jamón York" = "jamon york", "patatas" = "patata")
+def clave_ingrediente(texto):
+    texto = unicodedata.normalize("NFD", texto.lower())
+    texto = "".join(c for c in texto if unicodedata.category(c) != "Mn")
+    palabras = texto.split()
+    return " ".join(p[:-1] if len(p) > 3 and p.endswith("s") else p for p in palabras)
+
+def cargar_despensa(ruta):
+    if not Path(ruta).exists():
+        return {"faltan": []}
+    with open(ruta, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+def guardar_despensa(ruta, despensa):
+    guardar_json(ruta, despensa)
+
+# apunta ingredientes como que faltan; devuelve los que eran nuevos
+def apuntar_faltan(despensa, ingredientes):
+    nuevos = []
+    claves = {clave_ingrediente(i) for i in despensa["faltan"]}
+    for ingrediente in ingredientes:
+        if clave_ingrediente(ingrediente) not in claves:
+            despensa["faltan"].append(ingrediente)
+            claves.add(clave_ingrediente(ingrediente))
+            nuevos.append(ingrediente)
+    return nuevos
+
+# quita ingredientes de la lista de lo que falta; devuelve los que se han quitado
+def apuntar_tengo(despensa, ingredientes):
+    quitar = {clave_ingrediente(i) for i in ingredientes}
+    quitados = [i for i in despensa["faltan"] if clave_ingrediente(i) in quitar]
+    despensa["faltan"] = [i for i in despensa["faltan"] if clave_ingrediente(i) not in quitar]
+    return quitados
+
+# ingredientes de un plato que estan en la lista de lo que falta
+def ingredientes_que_faltan(comida, faltan):
+    claves = {clave_ingrediente(i) for i in faltan or []}
+    return [i for i in comida.get("ingredientes", []) if clave_ingrediente(i) in claves]
+
+# lista de la compra: lo que falta y cuantos platos se desbloquean al comprarlo
+# devuelve [(ingrediente, [platos que lo usan])], primero lo que mas platos desbloquea
+def lista_compra(comidas, faltan):
+    lista = []
+    for ingrediente in faltan:
+        clave = clave_ingrediente(ingrediente)
+        platos = [c["nombre"] for c in comidas
+                  if clave in {clave_ingrediente(i) for i in c.get("ingredientes", [])}]
+        lista.append((ingrediente, platos))
+    lista.sort(key=lambda x: (-len(x[1]), clave_ingrediente(x[0])))
+    return lista
+
 # funcion que busca una comida por nombre (sin importar mayusculas ni espacios de mas)
 # devuelve la comida si existe o None si no
 def buscar_comida(comidas, nombre):
@@ -81,8 +140,8 @@ def quitar_comida(comidas, nombre):
     return restantes
 
 # funcion que crea el diccionario de una comida nueva con el mismo formato que el catalogo
-def crear_comida(nombre, momento, saciedad, tiempo, esfuerzo, gusto):
-    return {
+def crear_comida(nombre, momento, saciedad, tiempo, esfuerzo, gusto, ingredientes=None):
+    comida = {
         "nombre": " ".join(nombre.lower().split()),
         "momento": momento,
         "saciedad": saciedad,
@@ -90,6 +149,9 @@ def crear_comida(nombre, momento, saciedad, tiempo, esfuerzo, gusto):
         "esfuerzo": esfuerzo,
         "gusto": gusto,
     }
+    if ingredientes:
+        comida["ingredientes"] = ingredientes
+    return comida
 
 # funcion que carga el historial del archivo .json
 # si el archivo no existe todavia, se empieza con un historial vacio
@@ -200,8 +262,10 @@ def pedir_momento():
 
 # funcion que crea la lista de candidatas (comida, score)
 # si "respetar_dias" es False, se ignora la regla de los dias minimos
+# "faltan" es la lista de ingredientes que no hay: los platos que los necesitan
+# no se quitan, pero van despues de todos los que si se pueden hacer
 def buscar_candidatas(comidas, historial, momento_dia, hambre, cansancio,
-                      rapidez, fecha_hoy, respetar_dias, preferencias=None):
+                      rapidez, fecha_hoy, respetar_dias, preferencias=None, faltan=None):
     candidatas = []
     for comida in comidas:
         if comida["momento"] != momento_dia:
@@ -210,7 +274,7 @@ def buscar_candidatas(comidas, historial, momento_dia, hambre, cansancio,
             continue
         score_comida = calcula_score(comida, hambre, cansancio, rapidez, preferencias)
         candidatas.append((comida, score_comida))
-    candidatas.sort(key=lambda x: x[1], reverse=True)
+    candidatas.sort(key=lambda x: (bool(ingredientes_que_faltan(x[0], faltan)), -x[1]))
     return candidatas
 
 # funcion que guarda la comida elegida en el historial
@@ -248,6 +312,7 @@ def main():
     comidas = cargar_comidas(RUTA_COMIDAS)
     historial = cargar_historial(RUTA_HISTORIAL)
     preferencias = cargar_preferencias(RUTA_PREFERENCIAS)
+    faltan = cargar_despensa(RUTA_DESPENSA)["faltan"]
 
     # la fecha se toma automaticamente del sistema
     fecha_hoy = date.today().isoformat()
@@ -260,14 +325,14 @@ def main():
 
     candidatas = buscar_candidatas(comidas, historial, momento_dia, hambre,
                                    cansancio, rapidez, fecha_hoy, respetar_dias=True,
-                                   preferencias=preferencias)
+                                   preferencias=preferencias, faltan=faltan)
 
     # si todo se ha comido hace poco, se permite repetir
     if not candidatas:
         print("Todo lo de este momento se ha comido hace poco, así que incluyo repeticiones.")
         candidatas = buscar_candidatas(comidas, historial, momento_dia, hambre,
                                        cansancio, rapidez, fecha_hoy, respetar_dias=False,
-                                       preferencias=preferencias)
+                                       preferencias=preferencias, faltan=faltan)
 
     # si aun asi no hay nada, es que el catalogo no tiene platos para ese momento
     if not candidatas:
@@ -280,6 +345,10 @@ def main():
     for i in range(num_opciones):
         print("Opción", i + 1, ":")
         imprimir_comida(candidatas[i][0])
+        falta = ingredientes_que_faltan(candidatas[i][0], faltan)
+        if falta:
+            print("Te falta:", ", ".join(falta))
+            print()
 
     opcion = pedir_entero_en_rango(f"Elige una opción (1-{num_opciones}): ", 1, num_opciones)
     comida_elegida = candidatas[opcion - 1][0]

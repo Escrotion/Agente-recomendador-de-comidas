@@ -13,13 +13,13 @@ Lista de ideas del proyecto. Se marcan con [x] conforme se van terminando.
 - [x] Menú de comandos en Telegram
 - [x] Historial completo (cada comida se apunta, sin pisar la anterior) y `/semana`
 - [x] Aprender de tus gustos (lo que eliges sube, lo que descartas baja)
+- [x] Ingredientes: apuntar lo que falta (`/falta`, `/tengo`, `/despensa`, «se acabaron los huevos») y recomendar primero lo que se puede hacer; `/ingredientes` para cambiarlos
+- [x] `/compra`: lista de la compra, primero lo que más platos desbloquea
 
 ## Pendiente
 
 - [ ] Funcionar con el PC apagado (servidor gratuito) · descartado de momento: Oracle pide tarjeta
 - [ ] Arranque automático del bot al encender el PC · de momento a mano: doble clic en scripts\iniciar_bot.vbs
-- [ ] Ingredientes: apuntar lo que falta y que el bot lo tenga en cuenta
-- [ ] `/compra`: lista de la compra
 - [ ] `/editar` un plato
 - [ ] Más variedad: no repetir el mismo tipo de plato (p. ej. tres bocadillos en la semana)
 - [ ] Gemini gratis para entender cualquier frase o proponer platos

@@ -24,27 +24,34 @@ from telegram.ext import (
     filters,
 )
 
-from interpretar import interpretar_descripcion
+from interpretar import interpretar_descripcion, interpretar_despensa, separar_cosas
 
 from main import (
     CARPETA_BASE,
     MOMENTOS_VALIDOS,
     NUM_OPCIONES,
     RUTA_COMIDAS,
+    RUTA_DESPENSA,
     RUTA_HISTORIAL,
     RUTA_PREFERENCIAS,
     AJUSTE_DESCARTAR,
     AJUSTE_ELEGIR,
     actualizar_historial,
     ajustar_preferencia,
+    apuntar_faltan,
+    apuntar_tengo,
     buscar_candidatas,
     buscar_comida,
     cargar_comidas,
+    cargar_despensa,
     cargar_historial,
     cargar_preferencias,
     crear_comida,
     guardar_comidas,
+    guardar_despensa,
     guardar_preferencias,
+    ingredientes_que_faltan,
+    lista_compra,
     quitar_comida,
     registrar_eleccion,
     resumen_semana,
@@ -119,6 +126,9 @@ def texto_y_teclado_opciones(user_data):
             f"    saciedad {comida['saciedad']} · tiempo {comida['tiempo']} · "
             f"esfuerzo {comida['esfuerzo']} · gusto {comida['gusto']}"
         )
+        falta = ingredientes_que_faltan(comida, user_data.get("faltan"))
+        if falta:
+            lineas.append(f"    ⚠️ te falta: {', '.join(falta)}")
         filas.append([InlineKeyboardButton(f"{i + 1}. {comida['nombre']}", callback_data=f"e:{inicio + i}")])
 
     extra = []
@@ -143,6 +153,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/platos · ver todas las comidas del catálogo\n"
         "/borrar · quitar una comida del catálogo\n"
         "/semana · lo que has comido esta semana\n"
+        "/falta huevos · apuntar que se ha acabado algo (o «se acabaron los huevos»)\n"
+        "/tengo · apuntar que ya lo has comprado (o «he comprado huevos»)\n"
+        "/despensa · ver lo que falta\n"
+        "/compra · lista de la compra\n"
+        "/ingredientes · ver o cambiar los ingredientes de un plato\n"
         "/cancelar · cancelar lo que estés haciendo\n"
         "/aviso 21:00 · recordatorio diario a esa hora\n"
         "/avisos · ver tus recordatorios\n"
@@ -217,6 +232,12 @@ async def boton(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif datos.startswith("b:"):
         await boton_borrar(query, ud, datos)
 
+    elif datos.startswith("t:"):
+        await boton_tengo(query, datos)
+
+    elif datos.startswith("i:"):
+        await boton_ingredientes(query, ud, datos)
+
     elif datos == "cancelar":
         ud.clear()
         await query.edit_message_text("Vale, cancelado.")
@@ -245,10 +266,24 @@ def resumen_entendido(datos):
 async def texto_libre(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not es_dueno(update):
         return
+    texto = update.message.text
     if context.user_data.get("esperando_nombre"):
-        await recibir_nombre(update.message.reply_text, context.user_data, update.message.text)
+        await recibir_nombre(update.message.reply_text, context.user_data, texto)
         return
-    datos = interpretar_descripcion(update.message.text)
+    if context.user_data.get("esperando_ingredientes"):
+        await recibir_ingredientes_nueva(update.message.reply_text, context.user_data, texto)
+        return
+    if context.user_data.get("editando_ingredientes"):
+        await recibir_ingredientes_editar(update.message.reply_text, context.user_data, texto)
+        return
+    # "se acabaron los huevos", "he comprado pan"...
+    despensa = interpretar_despensa(texto)
+    if despensa:
+        tipo, cosas = despensa
+        respuesta = apuntar_en_despensa(tipo, cosas)
+        await update.message.reply_text(respuesta)
+        return
+    datos = interpretar_descripcion(texto)
     ud = context.user_data
     ud.clear()
     for clave in ("momento", "hambre", "cansancio", "rapidez"):
@@ -260,18 +295,20 @@ async def mostrar_recomendaciones(responder, ud, prefijo=""):
     historial = cargar_historial(RUTA_HISTORIAL)
     fecha_hoy = date.today().isoformat()
     preferencias = cargar_preferencias(RUTA_PREFERENCIAS)
+    faltan = cargar_despensa(RUTA_DESPENSA)["faltan"]
     argumentos = (comidas, historial, ud["momento"], ud["hambre"], ud["cansancio"], ud["rapidez"], fecha_hoy)
 
-    candidatas = buscar_candidatas(*argumentos, respetar_dias=True, preferencias=preferencias)
+    candidatas = buscar_candidatas(*argumentos, respetar_dias=True, preferencias=preferencias, faltan=faltan)
     aviso = ""
     if not candidatas:
-        candidatas = buscar_candidatas(*argumentos, respetar_dias=False, preferencias=preferencias)
+        candidatas = buscar_candidatas(*argumentos, respetar_dias=False, preferencias=preferencias, faltan=faltan)
         aviso = "Todo lo de este momento se ha comido hace poco, así que incluyo repeticiones.\n\n"
     if not candidatas:
         await responder(f"No hay ninguna comida de tipo '{ud['momento']}' en el catálogo.")
         return
 
     ud["candidatas"] = candidatas
+    ud["faltan"] = faltan
     ud["inicio"] = 0
     texto, teclado = texto_y_teclado_opciones(ud)
     await responder(prefijo + aviso + texto, reply_markup=teclado)
@@ -299,11 +336,28 @@ def teclado_nueva_gusto():
     return InlineKeyboardMarkup(filas)
 
 def resumen_nueva(nueva):
+    ingredientes = nueva.get("ingredientes") or []
     return (
         f"{nueva['nombre'].capitalize()} ({nueva['momento']})\n"
         f"saciedad {nueva['saciedad']} · tiempo {nueva['tiempo']} · "
-        f"esfuerzo {nueva['esfuerzo']} · gusto {nueva['gusto']}"
+        f"esfuerzo {nueva['esfuerzo']} · gusto {nueva['gusto']}\n"
+        f"ingredientes: {', '.join(ingredientes) if ingredientes else 'ninguno'}"
     )
+
+# convierte "huevos, patatas y cebolla" en ["huevos", "patatas", "cebolla"]
+# "ninguno" (o nada) es una lista vacia
+def leer_ingredientes(texto):
+    if texto.strip().lower() in ("ninguno", "ninguna", "nada", "-"):
+        return []
+    vistos, ingredientes = set(), []
+    for cosa in separar_cosas(texto.lower()):
+        if cosa not in vistos and len(cosa) <= 40:
+            vistos.add(cosa)
+            ingredientes.append(cosa)
+    return ingredientes[:10]
+
+PREGUNTA_INGREDIENTES = ("¿Ingredientes principales? Sepáralos con comas, por ejemplo: huevos, patatas.\n"
+                         "Si no quieres ponerle, escribe «ninguno».")
 
 # /nueva o /nueva tortilla de patatas
 async def nueva(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -358,11 +412,8 @@ async def boton_nueva(query, ud, datos):
 
     elif datos.startswith("ng:"):
         nueva["gusto"] = int(datos[3:])
-        teclado = InlineKeyboardMarkup([[
-            InlineKeyboardButton("Guardar", callback_data="nok"),
-            InlineKeyboardButton("Cancelar", callback_data="cancelar"),
-        ]])
-        await query.edit_message_text("¿La guardo así?\n\n" + resumen_nueva(nueva), reply_markup=teclado)
+        ud["esperando_ingredientes"] = True
+        await query.edit_message_text(PREGUNTA_INGREDIENTES, reply_markup=TECLADO_SOLO_CANCELAR)
 
     elif datos == "nok":
         comidas = cargar_comidas(RUTA_COMIDAS)
@@ -371,11 +422,179 @@ async def boton_nueva(query, ud, datos):
             await query.edit_message_text(f"«{nueva['nombre']}» ya estaba en el catálogo, no la añado otra vez.")
             return
         comida = crear_comida(nueva["nombre"], nueva["momento"], nueva["saciedad"],
-                              nueva["tiempo"], nueva["esfuerzo"], nueva["gusto"])
+                              nueva["tiempo"], nueva["esfuerzo"], nueva["gusto"], nueva.get("ingredientes"))
         comidas.append(comida)
         guardar_comidas(RUTA_COMIDAS, comidas)
         ud.clear()
         await query.edit_message_text("Guardada en el catálogo:\n\n" + resumen_nueva(comida))
+
+async def recibir_ingredientes_nueva(responder, ud, texto):
+    nueva = ud.get("nueva") or {}
+    if "gusto" not in nueva:
+        ud.clear()
+        await responder("Esto ha caducado. Escribe /nueva para empezar otra vez.")
+        return
+    ud["esperando_ingredientes"] = False
+    nueva["ingredientes"] = leer_ingredientes(texto)
+    teclado = InlineKeyboardMarkup([[
+        InlineKeyboardButton("Guardar", callback_data="nok"),
+        InlineKeyboardButton("Cancelar", callback_data="cancelar"),
+    ]])
+    await responder("¿La guardo así?\n\n" + resumen_nueva(nueva), reply_markup=teclado)
+
+
+# ---------- despensa: lo que falta ----------
+
+# apunta en data/despensa.json lo que falta o lo que ya tienes, y devuelve el texto de respuesta
+def apuntar_en_despensa(tipo, cosas):
+    despensa = cargar_despensa(RUTA_DESPENSA)
+    if tipo == "falta":
+        nuevos = apuntar_faltan(despensa, cosas)
+        guardar_despensa(RUTA_DESPENSA, despensa)
+        if nuevos:
+            texto = "Apuntado que falta: " + ", ".join(nuevos) + "."
+        else:
+            texto = "Ya lo tenía apuntado como que falta."
+        return texto + "\nCuando lo compres, dime «ya tengo …» o usa /tengo."
+    if [c.lower() for c in cosas] in (["todo"], ["de todo"]):
+        quitados = list(despensa["faltan"])
+        despensa["faltan"] = []
+    else:
+        quitados = apuntar_tengo(despensa, cosas)
+    guardar_despensa(RUTA_DESPENSA, despensa)
+    if not quitados:
+        return "No tenía apuntado que faltara eso. Mira lo que falta con /despensa."
+    texto = "Perfecto, ya hay: " + ", ".join(quitados) + "."
+    if despensa["faltan"]:
+        texto += "\nSigue faltando: " + ", ".join(despensa["faltan"]) + "."
+    return texto
+
+async def falta(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not es_dueno(update):
+        return
+    cosas = separar_cosas(" ".join(context.args).lower())
+    if not cosas:
+        await update.message.reply_text("Escribe lo que falta así: /falta huevos, leche\n"
+                                        "(o dímelo normal: «se acabaron los huevos»)")
+        return
+    await update.message.reply_text(apuntar_en_despensa("falta", cosas))
+
+def teclado_tengo(faltan):
+    filas = [[InlineKeyboardButton(f"Ya hay {f}", callback_data=f"t:{i}")] for i, f in enumerate(faltan)]
+    filas.append([InlineKeyboardButton("Ya hay de todo", callback_data="t:todo"),
+                  InlineKeyboardButton("Cerrar", callback_data="cancelar")])
+    return InlineKeyboardMarkup(filas)
+
+async def tengo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not es_dueno(update):
+        return
+    cosas = separar_cosas(" ".join(context.args).lower())
+    if cosas:
+        await update.message.reply_text(apuntar_en_despensa("tengo", cosas))
+        return
+    faltan = cargar_despensa(RUTA_DESPENSA)["faltan"]
+    if not faltan:
+        await update.message.reply_text("No tengo apuntado que falte nada.")
+        return
+    await update.message.reply_text("¿Qué has comprado?", reply_markup=teclado_tengo(faltan))
+
+# botones de /tengo: "t:3" (el ingrediente numero 3 de la lista) o "t:todo"
+async def boton_tengo(query, datos):
+    despensa = cargar_despensa(RUTA_DESPENSA)
+    if datos == "t:todo":
+        respuesta = apuntar_en_despensa("tengo", ["todo"])
+        await query.edit_message_text(respuesta)
+        return
+    indice = int(datos[2:])
+    if indice >= len(despensa["faltan"]):
+        await query.edit_message_text("La lista ha cambiado. Escribe /tengo otra vez.")
+        return
+    apuntar_en_despensa("tengo", [despensa["faltan"][indice]])
+    faltan = cargar_despensa(RUTA_DESPENSA)["faltan"]
+    if faltan:
+        await query.edit_message_text("Apuntado. ¿Algo más?", reply_markup=teclado_tengo(faltan))
+    else:
+        await query.edit_message_text("Apuntado. Ya no falta nada.")
+
+async def ver_despensa(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not es_dueno(update):
+        return
+    faltan = cargar_despensa(RUTA_DESPENSA)["faltan"]
+    if not faltan:
+        await update.message.reply_text("No tengo apuntado que falte nada.\n"
+                                        "Si se acaba algo, dímelo: «se acabaron los huevos» o /falta huevos.")
+        return
+    await update.message.reply_text("Falta:\n" + "\n".join(f"  · {f}" for f in faltan) +
+                                    "\n\n/compra para ver qué conviene comprar · /tengo cuando lo compres")
+
+def texto_compra(comidas, faltan):
+    if not faltan:
+        return "No falta nada, no hay que comprar. 🎉"
+    lineas = ["Lista de la compra (primero lo que más platos desbloquea):\n"]
+    for ingrediente, platos in lista_compra(comidas, faltan):
+        if platos:
+            n = len(platos)
+            lineas.append(f"· {ingrediente} — {n} {'plato' if n == 1 else 'platos'} ({', '.join(platos)})")
+        else:
+            lineas.append(f"· {ingrediente} — ningún plato del catálogo")
+    return "\n".join(lineas)
+
+async def compra(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not es_dueno(update):
+        return
+    texto = texto_compra(cargar_comidas(RUTA_COMIDAS), cargar_despensa(RUTA_DESPENSA)["faltan"])
+    await update.message.reply_text(texto)
+
+
+# ---------- /ingredientes: ver y cambiar los ingredientes de un plato ----------
+
+async def ver_ingredientes(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not es_dueno(update):
+        return
+    context.user_data.clear()
+    botones = [InlineKeyboardButton(m.capitalize(), callback_data=f"i:m:{m}") for m in MOMENTOS_VALIDOS]
+    teclado = InlineKeyboardMarkup([botones, [InlineKeyboardButton("Cancelar", callback_data="cancelar")]])
+    await update.message.reply_text("¿De qué momento es el plato?", reply_markup=teclado)
+
+# botones de /ingredientes: "i:m:cena" (momento), "i:x:4" (plato numero 4)
+async def boton_ingredientes(query, ud, datos):
+    comidas = cargar_comidas(RUTA_COMIDAS)
+    if datos.startswith("i:m:"):
+        momento = datos[4:]
+        delmomento = sorted((c["nombre"], i) for i, c in enumerate(comidas) if c["momento"] == momento)
+        if not delmomento:
+            await query.edit_message_text(f"No hay comidas de {momento} en el catálogo.")
+            return
+        filas = [[InlineKeyboardButton(nombre, callback_data=f"i:x:{i}")] for nombre, i in delmomento]
+        filas.append([InlineKeyboardButton("Cancelar", callback_data="cancelar")])
+        await query.edit_message_text("¿De qué plato?", reply_markup=InlineKeyboardMarkup(filas))
+    elif datos.startswith("i:x:"):
+        indice = int(datos[4:])
+        if indice >= len(comidas):
+            await query.edit_message_text("El catálogo ha cambiado. Prueba otra vez con /ingredientes.")
+            return
+        comida = comidas[indice]
+        ud["editando_ingredientes"] = comida["nombre"]
+        actuales = comida.get("ingredientes") or []
+        await query.edit_message_text(
+            f"{comida['nombre'].capitalize()}: {', '.join(actuales) if actuales else 'sin ingredientes'}.\n\n"
+            "Escríbeme la lista nueva entera, separada por comas (o «ninguno»).",
+            reply_markup=TECLADO_SOLO_CANCELAR)
+
+async def recibir_ingredientes_editar(responder, ud, texto):
+    nombre = ud.pop("editando_ingredientes")
+    comidas = cargar_comidas(RUTA_COMIDAS)
+    comida = buscar_comida(comidas, nombre)
+    if not comida:
+        await responder("No encuentro ese plato. Prueba otra vez con /ingredientes.")
+        return
+    lista = leer_ingredientes(texto)
+    if lista:
+        comida["ingredientes"] = lista
+    else:
+        comida.pop("ingredientes", None)
+    guardar_comidas(RUTA_COMIDAS, comidas)
+    await responder(f"Guardado. {nombre.capitalize()}: {', '.join(lista) if lista else 'sin ingredientes'}.")
 
 
 # ---------- ver y borrar comidas del catalogo ----------
@@ -555,6 +774,11 @@ def main():
     application.add_handler(CommandHandler("borrar", borrar))
     application.add_handler(CommandHandler("cancelar", cancelar))
     application.add_handler(CommandHandler("semana", semana))
+    application.add_handler(CommandHandler("falta", falta))
+    application.add_handler(CommandHandler("tengo", tengo))
+    application.add_handler(CommandHandler("despensa", ver_despensa))
+    application.add_handler(CommandHandler("compra", compra))
+    application.add_handler(CommandHandler("ingredientes", ver_ingredientes))
     application.add_handler(CommandHandler("aviso", aviso))
     application.add_handler(CommandHandler("avisos", avisos))
     application.add_handler(CommandHandler("quitaravisos", quitar_avisos))
