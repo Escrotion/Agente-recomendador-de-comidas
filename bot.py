@@ -35,6 +35,7 @@ from main import (
     RUTA_DESPENSA,
     RUTA_HISTORIAL,
     RUTA_PREFERENCIAS,
+    TIPOS,
     AJUSTE_DESCARTAR,
     AJUSTE_ELEGIR,
     actualizar_historial,
@@ -343,6 +344,14 @@ def teclado_nueva_pregunta(indice):
     botones = [InlineKeyboardButton(t, callback_data=f"np:{indice}:{i + 1}") for i, t in enumerate(textos)]
     return InlineKeyboardMarkup([botones, [InlineKeyboardButton("Cancelar", callback_data="cancelar")]])
 
+def teclado_tipos(prefijo, extra):
+    botones = [InlineKeyboardButton(t.capitalize(), callback_data=f"{prefijo}{t}") for t in TIPOS]
+    filas = [botones[i:i + 3] for i in range(0, len(botones), 3)]
+    filas.append([extra])
+    return InlineKeyboardMarkup(filas)
+
+PREGUNTA_TIPO = "¿De qué tipo es? (sirve para no proponerte, por ejemplo, tres bocadillos seguidos)"
+
 def teclado_nueva_gusto():
     filas = [
         [InlineKeyboardButton(str(n), callback_data=f"ng:{n}") for n in range(1, 6)],
@@ -354,7 +363,7 @@ def teclado_nueva_gusto():
 def resumen_nueva(nueva):
     ingredientes = nueva.get("ingredientes") or []
     return (
-        f"{nueva['nombre'].capitalize()} ({nueva['momento']})\n"
+        f"{nueva['nombre'].capitalize()} ({nueva['momento']} · {nueva.get('tipo') or 'sin tipo'})\n"
         f"saciedad {nueva['saciedad']} · tiempo {nueva['tiempo']} · "
         f"esfuerzo {nueva['esfuerzo']} · gusto {nueva['gusto']}\n"
         f"ingredientes: {', '.join(ingredientes) if ingredientes else 'ninguno'}"
@@ -413,6 +422,11 @@ async def boton_nueva(query, ud, datos):
 
     if datos.startswith("nm:"):
         nueva["momento"] = datos[3:]
+        await query.edit_message_text(PREGUNTA_TIPO, reply_markup=teclado_tipos(
+            "nt:", InlineKeyboardButton("Cancelar", callback_data="cancelar")))
+
+    elif datos.startswith("nt:"):
+        nueva["tipo"] = datos[3:]
         await query.edit_message_text(PREGUNTAS_NUEVA[0][1], reply_markup=teclado_nueva_pregunta(0))
 
     elif datos.startswith("np:"):
@@ -438,7 +452,8 @@ async def boton_nueva(query, ud, datos):
             await query.edit_message_text(f"«{nueva['nombre']}» ya estaba en el catálogo, no la añado otra vez.")
             return
         comida = crear_comida(nueva["nombre"], nueva["momento"], nueva["saciedad"],
-                              nueva["tiempo"], nueva["esfuerzo"], nueva["gusto"], nueva.get("ingredientes"))
+                              nueva["tiempo"], nueva["esfuerzo"], nueva["gusto"], nueva.get("ingredientes"),
+                              nueva.get("tipo"))
         comidas.append(comida)
         guardar_comidas(RUTA_COMIDAS, comidas)
         ud.clear()
@@ -568,6 +583,7 @@ async def compra(update: Update, context: ContextTypes.DEFAULT_TYPE):
 CAMPOS_EDITAR = [
     ("nombre", "Nombre", "texto"),
     ("momento", "Momento", "botones"),
+    ("tipo", "Tipo", "botones"),
     ("saciedad", "Cuánto llena", "botones"),
     ("tiempo", "Tiempo", "botones"),
     ("esfuerzo", "Esfuerzo", "botones"),
@@ -588,6 +604,8 @@ def menu_editar(ud, aviso=""):
     return texto, teclado_campos_editar()
 
 def teclado_valor_editar(campo):
+    if campo == "tipo":
+        return teclado_tipos("ed:v:tipo:", InlineKeyboardButton("Volver", callback_data="ed:menu"))
     if campo == "momento":
         valores = [(m, m.capitalize()) for m in MOMENTOS_VALIDOS]
     elif campo == "gusto":
@@ -601,6 +619,7 @@ def teclado_valor_editar(campo):
 
 PREGUNTAS_EDITAR = {
     "momento": "¿Para qué momento es?",
+    "tipo": PREGUNTA_TIPO,
     "saciedad": "¿Cuánto llena?",
     "tiempo": "¿Cuánto tiempo lleva prepararla?",
     "esfuerzo": "¿Cuánto esfuerzo cuesta?",
@@ -661,7 +680,7 @@ async def boton_editar(query, ud, datos):
 
     elif datos.startswith("ed:v:"):
         _, _, campo, valor = datos.split(":", 3)
-        plato[campo] = valor if campo == "momento" else int(valor)
+        plato[campo] = valor if campo in ("momento", "tipo") else int(valor)
         texto, teclado = menu_editar(ud)
         await query.edit_message_text(texto, reply_markup=teclado)
 

@@ -17,11 +17,11 @@ Lista de ideas del proyecto. Se marcan con [x] conforme se van terminando.
 - [x] Ingredientes: apuntar lo que falta (`/falta`, `/tengo`, `/despensa`, «se acabaron los huevos») y recomendar primero lo que se puede hacer; `/ingredientes` para cambiarlos
 - [x] `/compra`: lista de la compra, primero lo que más platos desbloquea
 - [x] `/editar` un plato: cualquier dato, y si cambia el nombre se conservan su historial y lo aprendido
+- [x] Más variedad: cada plato tiene un tipo (bocadillo, pasta…) y los del mismo tipo bajan si has comido de ese tipo en los últimos 3 días
 
 ## Pendiente
 
 - [ ] Funcionar con el PC apagado (servidor gratuito) · descartado de momento: Oracle pide tarjeta
 - [ ] Arranque automático del bot al encender el PC · de momento a mano: doble clic en scripts\iniciar_bot.vbs
-- [ ] Más variedad: no repetir el mismo tipo de plato (p. ej. tres bocadillos en la semana)
 - [ ] Gemini gratis para entender cualquier frase o proponer platos
 - [ ] Separar "elegido" de "comido"

@@ -8,7 +8,7 @@ from main import (calcula_score, viola_regla_dias, buscar_candidatas, registrar_
                   buscar_comida, crear_comida, guardar_comidas, cargar_comidas, quitar_comida,
                   ajustar_preferencia, gusto_efectivo, resumen_semana,
                   clave_ingrediente, apuntar_faltan, apuntar_tengo, ingredientes_que_faltan,
-                  lista_compra, renombrar_en_datos)
+                  lista_compra, renombrar_en_datos, contar_recientes, penalizacion_variedad)
 
 
 def plato(nombre="x", momento="cena", saciedad=2, tiempo=1, esfuerzo=1, gusto=8):
@@ -155,6 +155,34 @@ def test_renombrar_en_datos():
     renombrar_en_datos(historial, prefs, "tortilla", "tortilla de patatas")
     assert [e["nombre_comida"] for e in historial] == ["tortilla de patatas", "pizza", "tortilla de patatas"]
     assert prefs == {"tortilla de patatas": 0.6, "pizza": -0.1}
+
+
+def test_variedad_sin_historial_no_cambia_nada():
+    comidas = [plato("a", gusto=9) | {"tipo": "bocadillo"}, plato("b", gusto=7) | {"tipo": "pasta"}]
+    c = buscar_candidatas(comidas, [], "cena", 2, 2, 2, "2026-12-13", True)
+    assert [x[1] for x in c] == [calcula_score(comidas[0], 2, 2, 2), calcula_score(comidas[1], 2, 2, 2)]
+
+
+def test_tres_bocadillos_seguidos_bajan_los_bocadillos():
+    comidas = [plato("bocadillo de lomo", gusto=10) | {"tipo": "bocadillo"},
+               plato("bocadillo de pavo", gusto=9) | {"tipo": "bocadillo"},
+               plato("bocadillo de atun", gusto=9) | {"tipo": "bocadillo"},
+               plato("macarrones", gusto=7) | {"tipo": "pasta"},
+               plato("sin tipo", gusto=6)]
+    historial = [{"nombre_comida": "bocadillo de pavo", "fecha": "2026-12-11", "momento": "cena"},
+                 {"nombre_comida": "bocadillo de atun", "fecha": "2026-12-12", "momento": "cena"},
+                 {"nombre_comida": "bocadillo de pavo", "fecha": "2026-12-13", "momento": "cena"}]
+    recientes = contar_recientes(historial, comidas, "2026-12-13")
+    assert penalizacion_variedad(comidas[0], recientes) == 4.5   # 3 bocadillos de otros
+    assert penalizacion_variedad(comidas[1], recientes) == 1.5   # el suyo no cuenta: solo el de atun
+    assert penalizacion_variedad(comidas[3], recientes) == 0
+    assert penalizacion_variedad(comidas[4], recientes) == 0     # sin tipo, sin penalizacion
+    # sin el historial, el bocadillo de lomo (gusto 10) iria primero; con el, la pasta le gana
+    c = buscar_candidatas(comidas, historial, "cena", 2, 2, 2, "2026-12-13", True)
+    assert [x[0]["nombre"] for x in c][0] == "macarrones"
+    # lo comido hace 3 dias o mas ya no cuenta
+    recientes = contar_recientes(historial, comidas, "2026-12-16")
+    assert penalizacion_variedad(comidas[0], recientes) == 0
 
 
 def test_buscar_y_crear_comida():
