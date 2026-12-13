@@ -8,6 +8,7 @@ Lista de ideas del proyecto. Se marcan con [x] conforme se van terminando.
 - [x] Arreglos de robustez: momento válido, fecha automática, puntuación con máximos, rutas
 - [x] Bot de Telegram con botones (`/comer`)
 - [x] Avisos diarios (`/aviso`, `/avisos`, `/quitaravisos`)
+- [x] Avisos a cualquier hora con botones; el aviso ya sabe si toca desayuno, comida o cena; quitar avisos sueltos
 - [x] Lenguaje natural por reglas, gratis y sin internet (`interpretar.py`)
 - [x] Gestionar el catálogo desde Telegram: `/nueva`, `/platos`, `/borrar` y `/cancelar`
 - [x] Menú de comandos en Telegram

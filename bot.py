@@ -24,7 +24,8 @@ from telegram.ext import (
     filters,
 )
 
-from interpretar import interpretar_descripcion, interpretar_despensa, separar_cosas
+from interpretar import (interpretar_descripcion, interpretar_despensa, leer_hora, momento_por_hora,
+                         separar_cosas)
 
 from main import (
     CARPETA_BASE,
@@ -159,8 +160,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/compra · lista de la compra\n"
         "/ingredientes · ver o cambiar los ingredientes de un plato\n"
         "/cancelar · cancelar lo que estés haciendo\n"
-        "/aviso 21:00 · recordatorio diario a esa hora\n"
-        "/avisos · ver tus recordatorios\n"
+        "/aviso · recordatorio diario (botones, o /aviso 13:30 para otra hora)\n"
+        "/avisos · ver tus recordatorios y quitar uno\n"
         "/quitaravisos · borrar todos los recordatorios"
     )
 
@@ -237,6 +238,13 @@ async def boton(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     elif datos.startswith("i:"):
         await boton_ingredientes(query, ud, datos)
+
+    elif datos.startswith("a:"):
+        texto = crear_aviso(context.application, update.effective_chat.id, datos[2:])
+        await query.edit_message_text(texto)
+
+    elif datos.startswith("q:"):
+        await quitar_un_aviso(query, context.application, datos[2:])
 
     elif datos == "cancelar":
         ud.clear()
@@ -697,10 +705,26 @@ async def boton_borrar(query, ud, datos):
 
 # ---------- avisos diarios ----------
 
+HORAS_TIPICAS = ["08:30", "14:00", "21:00"]
+DEL_MOMENTO = {"desayuno": "del desayuno", "comida": "de la comida", "cena": "de la cena"}
+PARA_MOMENTO = {"desayuno": "para el desayuno", "comida": "para la comida", "cena": "para la cena"}
+
+# al llegar la hora: el momento se deduce de la hora del aviso
+# (antes de las 12 desayuno, antes de las 18 comida, despues cena)
+# y se empieza directamente por la primera pregunta
 async def enviar_aviso(context: ContextTypes.DEFAULT_TYPE):
-    await context.bot.send_message(
-        context.job.chat_id, "¿Qué comemos? Elige el momento:", reply_markup=teclado_momentos()
-    )
+    chat_id = context.job.chat_id
+    momento = momento_por_hora(int(context.job.data.split(":")[0]))
+    ud = context.user_data
+    ud.clear()
+    ud.update({"momento": momento, "hambre": None, "cansancio": None, "rapidez": None})
+
+    async def responder(texto, reply_markup=None):
+        await context.bot.send_message(chat_id, texto, reply_markup=reply_markup)
+
+    prefijo = (f"¿Qué comemos? Es hora {DEL_MOMENTO[momento]}.\n"
+               "(Si prefieres, escríbeme cómo estás, por ejemplo «algo rápido, mucha hambre»).\n\n")
+    await preguntar_o_recomendar(responder, ud, prefijo)
 
 def programar_aviso(application, chat_id, hora_texto):
     horas, minutos = map(int, hora_texto.split(":"))
@@ -708,39 +732,64 @@ def programar_aviso(application, chat_id, hora_texto):
         enviar_aviso,
         time(horas, minutos, tzinfo=ZONA_HORARIA),
         chat_id=chat_id,
+        user_id=chat_id,  # en un chat privado es la misma persona: asi el aviso usa tus datos de la conversacion
         name=f"aviso-{hora_texto}",
+        data=hora_texto,
     )
+
+# guarda y programa un aviso; devuelve el texto de respuesta
+def crear_aviso(application, chat_id, hora_texto):
+    config = cargar_config()
+    if hora_texto in config["avisos"]:
+        return f"Ya tenías un aviso a las {hora_texto}."
+    config["avisos"].append(hora_texto)
+    config["avisos"].sort()
+    guardar_config(config)
+    programar_aviso(application, chat_id, hora_texto)
+    momento = momento_por_hora(int(hora_texto.split(":")[0]))
+    return f"Hecho. Te escribiré todos los días a las {hora_texto} {PARA_MOMENTO[momento]}."
 
 async def aviso(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not es_dueno(update):
         return
-    try:
-        hora_texto = context.args[0]
-        horas, minutos = map(int, hora_texto.split(":"))
-        time(horas, minutos)  # comprueba que la hora existe
-        hora_texto = f"{horas:02d}:{minutos:02d}"
-    except (IndexError, ValueError):
-        await update.message.reply_text("Escribe la hora así: /aviso 21:00")
+    if not context.args:
+        botones = [InlineKeyboardButton(h, callback_data=f"a:{h}") for h in HORAS_TIPICAS]
+        teclado = InlineKeyboardMarkup([botones, [InlineKeyboardButton("Cancelar", callback_data="cancelar")]])
+        await update.message.reply_text("¿A qué hora te aviso cada día?\n"
+                                        "Elige una o escribe /aviso HH:MM para otra hora (por ejemplo /aviso 13:30).",
+                                        reply_markup=teclado)
         return
+    hora_texto = leer_hora(" ".join(context.args))
+    if hora_texto is None:
+        await update.message.reply_text("No entiendo esa hora. Escríbela así: /aviso 21:00 (también vale 8.30 u 08h30).")
+        return
+    await update.message.reply_text(crear_aviso(context.application, update.effective_chat.id, hora_texto))
 
-    config = cargar_config()
-    if hora_texto in config["avisos"]:
-        await update.message.reply_text(f"Ya tenías un aviso a las {hora_texto}.")
-        return
-    config["avisos"].append(hora_texto)
-    config["avisos"].sort()
-    guardar_config(config)
-    programar_aviso(context.application, update.effective_chat.id, hora_texto)
-    await update.message.reply_text(f"Hecho. Te escribiré todos los días a las {hora_texto}.")
+def texto_y_teclado_avisos(lista):
+    if not lista:
+        return "No tienes avisos. Crea uno con /aviso", None
+    texto = "Tus avisos diarios:\n" + "\n".join(
+        f"  · {h} ({momento_por_hora(int(h.split(':')[0]))})" for h in lista)
+    filas = [[InlineKeyboardButton(f"Quitar {h}", callback_data=f"q:{h}")] for h in lista]
+    filas.append([InlineKeyboardButton("Cerrar", callback_data="cancelar")])
+    return texto, InlineKeyboardMarkup(filas)
 
 async def avisos(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not es_dueno(update):
         return
-    lista = cargar_config()["avisos"]
-    if lista:
-        await update.message.reply_text("Tus avisos diarios: " + ", ".join(lista))
-    else:
-        await update.message.reply_text("No tienes avisos. Crea uno con /aviso 21:00")
+    texto, teclado = texto_y_teclado_avisos(cargar_config()["avisos"])
+    await update.message.reply_text(texto, reply_markup=teclado)
+
+# boton "Quitar HH:MM" de /avisos: quita solo ese aviso
+async def quitar_un_aviso(query, application, hora_texto):
+    config = cargar_config()
+    if hora_texto in config["avisos"]:
+        config["avisos"].remove(hora_texto)
+        guardar_config(config)
+    for job in application.job_queue.get_jobs_by_name(f"aviso-{hora_texto}"):
+        job.schedule_removal()
+    texto, teclado = texto_y_teclado_avisos(config["avisos"])
+    await query.edit_message_text(f"Quitado el aviso de las {hora_texto}.\n\n" + texto, reply_markup=teclado)
 
 async def quitar_avisos(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not es_dueno(update):

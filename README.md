@@ -44,8 +44,8 @@ La primera persona que escribe `/start` al bot queda como su dueña; el bot no r
 | `/despensa` | ver lo que falta |
 | `/compra` | lista de la compra, primero lo que más platos desbloquea |
 | `/ingredientes` | ver o cambiar los ingredientes de un plato |
-| `/aviso 21:00` | recordatorio diario a esa hora |
-| `/avisos` · `/quitaravisos` | ver o borrar los recordatorios |
+| `/aviso` | recordatorio diario: botones con horas típicas, o `/aviso 13:30` para otra hora |
+| `/avisos` · `/quitaravisos` | ver los recordatorios y quitar uno, o borrarlos todos |
 | `/cancelar` | cancelar lo que estés haciendo |
 
 ## Por consola
