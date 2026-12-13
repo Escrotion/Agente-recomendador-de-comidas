@@ -51,6 +51,7 @@ from main import (
     guardar_comidas,
     guardar_despensa,
     guardar_preferencias,
+    renombrar_en_datos,
     ingredientes_que_faltan,
     lista_compra,
     quitar_comida,
@@ -158,7 +159,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/tengo · apuntar que ya lo has comprado (o «he comprado huevos»)\n"
         "/despensa · ver lo que falta\n"
         "/compra · lista de la compra\n"
-        "/ingredientes · ver o cambiar los ingredientes de un plato\n"
+        "/editar · cambiar cualquier dato de un plato\n"
+        "/ingredientes · atajo para cambiar solo los ingredientes\n"
         "/cancelar · cancelar lo que estés haciendo\n"
         "/aviso · recordatorio diario (botones, o /aviso 13:30 para otra hora)\n"
         "/avisos · ver tus recordatorios y quitar uno\n"
@@ -188,7 +190,10 @@ async def boton(update: Update, context: ContextTypes.DEFAULT_TYPE):
     datos = query.data
     ud = context.user_data
 
-    if datos.startswith("m:"):
+    if datos.startswith("ed:"):
+        await boton_editar(query, ud, datos)
+
+    elif datos.startswith("m:"):
         ud["momento"] = datos[2:]
         await preguntar_o_recomendar(query.edit_message_text, ud)
 
@@ -280,6 +285,9 @@ async def texto_libre(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     if context.user_data.get("esperando_ingredientes"):
         await recibir_ingredientes_nueva(update.message.reply_text, context.user_data, texto)
+        return
+    if context.user_data.get("editar_texto"):
+        await recibir_texto_editar(update.message.reply_text, context.user_data, texto)
         return
     if context.user_data.get("editando_ingredientes"):
         await recibir_ingredientes_editar(update.message.reply_text, context.user_data, texto)
@@ -552,6 +560,166 @@ async def compra(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     texto = texto_compra(cargar_comidas(RUTA_COMIDAS), cargar_despensa(RUTA_DESPENSA)["faltan"])
     await update.message.reply_text(texto)
+
+
+# ---------- /editar: cambiar cualquier dato de un plato ----------
+
+# (campo, texto del boton, como se pide el valor)
+CAMPOS_EDITAR = [
+    ("nombre", "Nombre", "texto"),
+    ("momento", "Momento", "botones"),
+    ("saciedad", "Cuánto llena", "botones"),
+    ("tiempo", "Tiempo", "botones"),
+    ("esfuerzo", "Esfuerzo", "botones"),
+    ("gusto", "Gusto", "botones"),
+    ("ingredientes", "Ingredientes", "texto"),
+]
+
+def teclado_campos_editar():
+    botones = [InlineKeyboardButton(texto, callback_data=f"ed:c:{campo}") for campo, texto, _ in CAMPOS_EDITAR]
+    filas = [botones[i:i + 2] for i in range(0, len(botones), 2)]
+    filas.append([InlineKeyboardButton("Guardar", callback_data="ed:ok"),
+                  InlineKeyboardButton("Cancelar", callback_data="cancelar")])
+    return InlineKeyboardMarkup(filas)
+
+def menu_editar(ud, aviso=""):
+    texto = aviso + "Editando:\n\n" + resumen_nueva(ud["editar"]["plato"]) + \
+        "\n\n¿Qué quieres cambiar? Cuando acabes, pulsa Guardar."
+    return texto, teclado_campos_editar()
+
+def teclado_valor_editar(campo):
+    if campo == "momento":
+        valores = [(m, m.capitalize()) for m in MOMENTOS_VALIDOS]
+    elif campo == "gusto":
+        valores = [(n, str(n)) for n in range(1, 11)]
+    else:
+        valores = [(n, t) for n, t in zip((1, 2, 3), ("Poco", "Normal", "Mucho"))]
+    botones = [InlineKeyboardButton(t, callback_data=f"ed:v:{campo}:{v}") for v, t in valores]
+    filas = [botones[i:i + 5] for i in range(0, len(botones), 5)]
+    filas.append([InlineKeyboardButton("Volver", callback_data="ed:menu")])
+    return InlineKeyboardMarkup(filas)
+
+PREGUNTAS_EDITAR = {
+    "momento": "¿Para qué momento es?",
+    "saciedad": "¿Cuánto llena?",
+    "tiempo": "¿Cuánto tiempo lleva prepararla?",
+    "esfuerzo": "¿Cuánto esfuerzo cuesta?",
+    "gusto": "¿Cuánto te gusta? (1 = poco, 10 = muchísimo)",
+    "nombre": "Escríbeme el nombre nuevo.",
+    "ingredientes": "Escríbeme la lista de ingredientes entera, separada por comas (o «ninguno»).",
+}
+
+async def editar(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not es_dueno(update):
+        return
+    context.user_data.clear()
+    botones = [InlineKeyboardButton(m.capitalize(), callback_data=f"ed:m:{m}") for m in MOMENTOS_VALIDOS]
+    teclado = InlineKeyboardMarkup([botones, [InlineKeyboardButton("Cancelar", callback_data="cancelar")]])
+    await update.message.reply_text("¿De qué momento es el plato que quieres cambiar?", reply_markup=teclado)
+
+# botones de /editar:
+# "ed:m:cena" momento · "ed:x:4" plato · "ed:c:gusto" campo · "ed:v:gusto:9" valor
+# "ed:menu" volver al menu · "ed:ok" guardar
+async def boton_editar(query, ud, datos):
+    if datos.startswith("ed:m:"):
+        comidas = cargar_comidas(RUTA_COMIDAS)
+        momento = datos[5:]
+        delmomento = sorted((c["nombre"], i) for i, c in enumerate(comidas) if c["momento"] == momento)
+        if not delmomento:
+            await query.edit_message_text(f"No hay comidas de {momento} en el catálogo.")
+            return
+        filas = [[InlineKeyboardButton(nombre, callback_data=f"ed:x:{i}")] for nombre, i in delmomento]
+        filas.append([InlineKeyboardButton("Cancelar", callback_data="cancelar")])
+        await query.edit_message_text("¿Qué plato?", reply_markup=InlineKeyboardMarkup(filas))
+        return
+
+    if datos.startswith("ed:x:"):
+        comidas = cargar_comidas(RUTA_COMIDAS)
+        indice = int(datos[5:])
+        if indice >= len(comidas):
+            await query.edit_message_text("El catálogo ha cambiado. Prueba otra vez con /editar.")
+            return
+        # se trabaja sobre una copia: no se guarda nada hasta pulsar Guardar
+        ud["editar"] = {"original": comidas[indice]["nombre"], "plato": json.loads(json.dumps(comidas[indice]))}
+        texto, teclado = menu_editar(ud)
+        await query.edit_message_text(texto, reply_markup=teclado)
+        return
+
+    if "editar" not in ud:
+        await query.edit_message_text("Esto ha caducado. Escribe /editar para empezar otra vez.")
+        return
+    plato = ud["editar"]["plato"]
+
+    if datos.startswith("ed:c:"):
+        campo = datos[5:]
+        if campo in ("nombre", "ingredientes"):
+            ud["editar_texto"] = campo
+            await query.edit_message_text(PREGUNTAS_EDITAR[campo], reply_markup=InlineKeyboardMarkup(
+                [[InlineKeyboardButton("Volver", callback_data="ed:menu")]]))
+        else:
+            await query.edit_message_text(PREGUNTAS_EDITAR[campo], reply_markup=teclado_valor_editar(campo))
+
+    elif datos.startswith("ed:v:"):
+        _, _, campo, valor = datos.split(":", 3)
+        plato[campo] = valor if campo == "momento" else int(valor)
+        texto, teclado = menu_editar(ud)
+        await query.edit_message_text(texto, reply_markup=teclado)
+
+    elif datos == "ed:menu":
+        ud.pop("editar_texto", None)
+        texto, teclado = menu_editar(ud)
+        await query.edit_message_text(texto, reply_markup=teclado)
+
+    elif datos == "ed:ok":
+        texto = guardar_edicion(ud["editar"]["original"], plato)
+        ud.clear()
+        await query.edit_message_text(texto)
+
+async def recibir_texto_editar(responder, ud, texto):
+    campo = ud.pop("editar_texto")
+    if "editar" not in ud:
+        await responder("Esto ha caducado. Escribe /editar para empezar otra vez.")
+        return
+    plato = ud["editar"]["plato"]
+    aviso = ""
+    if campo == "nombre":
+        nombre = " ".join(texto.lower().split())
+        otro = buscar_comida(cargar_comidas(RUTA_COMIDAS), nombre)
+        if not nombre or len(nombre) > 60:
+            aviso = "El nombre tiene que tener entre 1 y 60 letras; no lo he cambiado.\n\n"
+        elif otro and otro["nombre"] != ud["editar"]["original"]:
+            aviso = f"Ya hay otro plato que se llama «{nombre}»; no lo he cambiado.\n\n"
+        else:
+            plato["nombre"] = nombre
+    else:
+        lista = leer_ingredientes(texto)
+        if lista:
+            plato["ingredientes"] = lista
+        else:
+            plato.pop("ingredientes", None)
+    texto_menu, teclado = menu_editar(ud, aviso)
+    await responder(texto_menu, reply_markup=teclado)
+
+# guarda el plato editado; si ha cambiado de nombre, tambien el historial y los gustos aprendidos
+def guardar_edicion(original, plato):
+    comidas = cargar_comidas(RUTA_COMIDAS)
+    actual = buscar_comida(comidas, original)
+    if actual is None:
+        return "No encuentro ese plato (¿lo has borrado?). No he guardado nada."
+    otro = buscar_comida(comidas, plato["nombre"])
+    if otro is not None and otro is not actual:
+        return f"Ya hay otro plato que se llama «{plato['nombre']}». No he guardado nada."
+    comidas[comidas.index(actual)] = plato
+    guardar_comidas(RUTA_COMIDAS, comidas)
+    texto = "Guardado:\n\n" + resumen_nueva(plato)
+    if plato["nombre"] != original:
+        historial = cargar_historial(RUTA_HISTORIAL)
+        preferencias = cargar_preferencias(RUTA_PREFERENCIAS)
+        renombrar_en_datos(historial, preferencias, original, plato["nombre"])
+        actualizar_historial(RUTA_HISTORIAL, historial)
+        guardar_preferencias(RUTA_PREFERENCIAS, preferencias)
+        texto += f"\n\nHe pasado tu historial y tus gustos de «{original}» al nombre nuevo."
+    return texto
 
 
 # ---------- /ingredientes: ver y cambiar los ingredientes de un plato ----------
@@ -828,6 +996,7 @@ def main():
     application.add_handler(CommandHandler("despensa", ver_despensa))
     application.add_handler(CommandHandler("compra", compra))
     application.add_handler(CommandHandler("ingredientes", ver_ingredientes))
+    application.add_handler(CommandHandler("editar", editar))
     application.add_handler(CommandHandler("aviso", aviso))
     application.add_handler(CommandHandler("avisos", avisos))
     application.add_handler(CommandHandler("quitaravisos", quitar_avisos))

@@ -8,7 +8,7 @@ from main import (calcula_score, viola_regla_dias, buscar_candidatas, registrar_
                   buscar_comida, crear_comida, guardar_comidas, cargar_comidas, quitar_comida,
                   ajustar_preferencia, gusto_efectivo, resumen_semana,
                   clave_ingrediente, apuntar_faltan, apuntar_tengo, ingredientes_que_faltan,
-                  lista_compra)
+                  lista_compra, renombrar_en_datos)
 
 
 def plato(nombre="x", momento="cena", saciedad=2, tiempo=1, esfuerzo=1, gusto=8):
@@ -145,6 +145,16 @@ def test_lista_compra():
                plato("d") | {"ingredientes": ["huevos"]}]
     lista = lista_compra(comidas, ["pan", "Huevos", "sal"])
     assert [(i, len(p)) for i, p in lista] == [("Huevos", 3), ("pan", 2), ("sal", 0)]
+
+
+def test_renombrar_en_datos():
+    historial = [{"nombre_comida": "tortilla", "fecha": "2026-12-01", "momento": "cena"},
+                 {"nombre_comida": "pizza", "fecha": "2026-12-02", "momento": "cena"},
+                 {"nombre_comida": "tortilla", "fecha": "2026-12-05", "momento": "cena"}]
+    prefs = {"tortilla": 0.6, "pizza": -0.1}
+    renombrar_en_datos(historial, prefs, "tortilla", "tortilla de patatas")
+    assert [e["nombre_comida"] for e in historial] == ["tortilla de patatas", "pizza", "tortilla de patatas"]
+    assert prefs == {"tortilla de patatas": 0.6, "pizza": -0.1}
 
 
 def test_buscar_y_crear_comida():
