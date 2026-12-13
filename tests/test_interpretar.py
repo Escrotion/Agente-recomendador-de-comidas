@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from interpretar import interpretar_descripcion, interpretar_despensa
+from interpretar import interpretar_descripcion, interpretar_despensa, leer_hora, momento_por_hora
 
 NOCHE = datetime(2026, 12, 13, 21, 0)
 
@@ -61,6 +61,20 @@ def test_frases_de_despensa():
                   "no me quedan ganas de cocinar", "tengo hambre pero no tengo ganas", "hola",
                   "algo fácil que llene", "no tengo mucha hambre"]:
         assert interpretar_despensa(frase) is None, frase
+
+
+def test_leer_hora():
+    for texto, esperado in [("8:30", "08:30"), ("8.30", "08:30"), ("08h30", "08:30"), ("21:00", "21:00"),
+                            ("21", "21:00"), ("8h", "08:00"), (" 14 : 05 ", "14:05"), ("0:00", "00:00")]:
+        assert leer_hora(texto) == esperado, texto
+    for texto in ["25:00", "12:60", "mañana", "", "8:3", "123"]:
+        assert leer_hora(texto) is None, texto
+
+
+def test_momento_de_cada_hora():
+    assert momento_por_hora(8) == "desayuno" and momento_por_hora(11) == "desayuno"
+    assert momento_por_hora(12) == "comida" and momento_por_hora(17) == "comida"
+    assert momento_por_hora(18) == "cena" and momento_por_hora(23) == "cena"
 
 
 if __name__ == "__main__":

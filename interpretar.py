@@ -92,6 +92,18 @@ def momento_por_hora(hora):
     return "cena"
 
 
+# lee una hora escrita de varias formas: "8:30", "8.30", "08h30", "8h", "21"
+# devuelve "HH:MM" (con ceros: "08:30") o None si no es una hora valida
+def leer_hora(texto):
+    encontrado = re.fullmatch(r"\s*(\d{1,2})(?:\s*[:.h]\s*(\d{2})?)?\s*h?\s*", texto.lower())
+    if not encontrado:
+        return None
+    horas, minutos = int(encontrado.group(1)), int(encontrado.group(2) or 0)
+    if horas > 23 or minutos > 59:
+        return None
+    return f"{horas:02d}:{minutos:02d}"
+
+
 # funcion principal: devuelve un diccionario con los 4 datos (o None si no lo entiende)
 # "momento_adivinado" indica si el momento se ha deducido por la hora
 def interpretar_descripcion(texto, ahora=None):
