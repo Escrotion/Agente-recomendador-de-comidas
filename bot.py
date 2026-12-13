@@ -1,0 +1,569 @@
+# Bot de Telegram para el recomendador de comidas.
+# Reutiliza la logica de main.py (filtros, score e historial).
+#
+# Instalacion (una sola vez):
+#   py -m pip install -r requirements.txt
+# Uso:
+#   1. Pega el token que te da BotFather en un archivo token.txt junto a este archivo.
+#   2. py bot.py  (o doble clic en scripts\iniciar_bot.vbs para arrancarlo sin ventana)
+#   3. En Telegram, escribe /start a tu bot. El primero que lo haga queda como dueño.
+
+import json
+import logging
+from datetime import date, time
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
+
+from interpretar import interpretar_descripcion
+
+from main import (
+    CARPETA_BASE,
+    MOMENTOS_VALIDOS,
+    NUM_OPCIONES,
+    RUTA_COMIDAS,
+    RUTA_HISTORIAL,
+    RUTA_PREFERENCIAS,
+    AJUSTE_DESCARTAR,
+    AJUSTE_ELEGIR,
+    actualizar_historial,
+    ajustar_preferencia,
+    buscar_candidatas,
+    buscar_comida,
+    cargar_comidas,
+    cargar_historial,
+    cargar_preferencias,
+    crear_comida,
+    guardar_comidas,
+    guardar_preferencias,
+    quitar_comida,
+    registrar_eleccion,
+    resumen_semana,
+)
+
+RUTA_TOKEN = CARPETA_BASE / "token.txt"
+RUTA_CONFIG_BOT = CARPETA_BASE / "data" / "bot.json"
+ZONA_HORARIA = ZoneInfo("Europe/Madrid")
+
+logging.basicConfig(format="%(asctime)s %(levelname)s %(message)s", level=logging.WARNING)
+
+# las tres preguntas numericas, en orden: (clave, pregunta, textos de los botones)
+PREGUNTAS = [
+    ("hambre", "¿Cuánta hambre tienes?", ["Poca", "Normal", "Mucha"]),
+    ("cansancio", "¿Cuánto cansancio tienes?", ["Poco", "Medio", "Mucho"]),
+    ("rapidez", "¿Cuánta prisa tienes?", ["Sin prisa", "Normal", "Mucha"]),
+]
+
+# las preguntas para añadir una comida nueva al catalogo (todas de 1 a 3)
+PREGUNTAS_NUEVA = [
+    ("saciedad", "¿Cuánto llena?", ["Poco", "Normal", "Mucho"]),
+    ("tiempo", "¿Cuánto tiempo lleva prepararla?", ["Poco", "Normal", "Mucho"]),
+    ("esfuerzo", "¿Cuánto esfuerzo cuesta?", ["Poco", "Normal", "Mucho"]),
+]
+
+
+# ---------- configuracion guardada (dueño y avisos) ----------
+
+def cargar_config():
+    if not RUTA_CONFIG_BOT.exists():
+        return {"dueno": None, "avisos": []}
+    with open(RUTA_CONFIG_BOT, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+def guardar_config(config):
+    with open(RUTA_CONFIG_BOT, "w", encoding="utf-8") as f:
+        json.dump(config, f, ensure_ascii=False, indent=2)
+
+# devuelve True si el mensaje viene del dueño del bot
+# (asi nadie mas puede usarlo ni tocar tu historial)
+# si todavia no hay dueño, el primero que escriba cualquier cosa lo es
+def es_dueno(update: Update):
+    config = cargar_config()
+    if config["dueno"] is None:
+        config["dueno"] = update.effective_chat.id
+        guardar_config(config)
+        print(f"Dueño registrado: chat {config['dueno']}")
+    return update.effective_chat.id == config["dueno"]
+
+
+# ---------- teclados ----------
+
+def teclado_momentos():
+    botones = [InlineKeyboardButton(m.capitalize(), callback_data=f"m:{m}") for m in MOMENTOS_VALIDOS]
+    return InlineKeyboardMarkup([botones])
+
+def teclado_pregunta(indice):
+    clave, _, textos = PREGUNTAS[indice]
+    botones = [InlineKeyboardButton(t, callback_data=f"p:{indice}:{i + 1}") for i, t in enumerate(textos)]
+    return InlineKeyboardMarkup([botones])
+
+def texto_y_teclado_opciones(user_data):
+    candidatas = user_data["candidatas"]
+    inicio = user_data["inicio"]
+    tanda = candidatas[inicio:inicio + NUM_OPCIONES]
+
+    lineas = ["Te recomiendo:\n"]
+    filas = []
+    for i, (comida, _) in enumerate(tanda):
+        lineas.append(
+            f"{i + 1}. {comida['nombre'].capitalize()}\n"
+            f"    saciedad {comida['saciedad']} · tiempo {comida['tiempo']} · "
+            f"esfuerzo {comida['esfuerzo']} · gusto {comida['gusto']}"
+        )
+        filas.append([InlineKeyboardButton(f"{i + 1}. {comida['nombre']}", callback_data=f"e:{inicio + i}")])
+
+    extra = []
+    if inicio + NUM_OPCIONES < len(candidatas):
+        extra.append(InlineKeyboardButton("Ninguna, ver más", callback_data="mas"))
+    extra.append(InlineKeyboardButton("Cancelar", callback_data="cancelar"))
+    filas.append(extra)
+    return "\n".join(lineas), InlineKeyboardMarkup(filas)
+
+
+# ---------- comandos ----------
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not es_dueno(update):
+        await update.message.reply_text("Este bot es privado.")
+        return
+    await update.message.reply_text(
+        "¡Hola! Te ayudo a elegir qué comer.\n\n"
+        "Escríbeme cómo estás, por ejemplo: «quiero cenar algo rápido, estoy reventado».\n\n"
+        "/comer · pedir una recomendación con botones\n"
+        "/nueva · añadir una comida al catálogo\n"
+        "/platos · ver todas las comidas del catálogo\n"
+        "/borrar · quitar una comida del catálogo\n"
+        "/semana · lo que has comido esta semana\n"
+        "/cancelar · cancelar lo que estés haciendo\n"
+        "/aviso 21:00 · recordatorio diario a esa hora\n"
+        "/avisos · ver tus recordatorios\n"
+        "/quitaravisos · borrar todos los recordatorios"
+    )
+
+async def cancelar(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not es_dueno(update):
+        return
+    context.user_data.clear()
+    await update.message.reply_text("Cancelado.")
+
+async def comer(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not es_dueno(update):
+        return
+    context.user_data.clear()
+    await update.effective_message.reply_text("¿Qué toca?", reply_markup=teclado_momentos())
+
+
+# ---------- botones ----------
+
+async def boton(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    if not es_dueno(update):
+        return
+    datos = query.data
+    ud = context.user_data
+
+    if datos.startswith("m:"):
+        ud["momento"] = datos[2:]
+        await preguntar_o_recomendar(query.edit_message_text, ud)
+
+    elif datos.startswith("p:"):
+        _, indice, valor = datos.split(":")
+        indice = int(indice)
+        ud[PREGUNTAS[indice][0]] = int(valor)
+        await preguntar_o_recomendar(query.edit_message_text, ud)
+
+    elif datos == "mas":
+        if "candidatas" not in ud:
+            await query.edit_message_text("Esta consulta ha caducado. Escribe /comer para empezar otra.")
+            return
+        # los platos que se estaban mostrando y no te han convencido bajan un poco
+        preferencias = cargar_preferencias(RUTA_PREFERENCIAS)
+        for comida, _ in ud["candidatas"][ud["inicio"]:ud["inicio"] + NUM_OPCIONES]:
+            ajustar_preferencia(preferencias, comida["nombre"], AJUSTE_DESCARTAR)
+        guardar_preferencias(RUTA_PREFERENCIAS, preferencias)
+        ud["inicio"] += NUM_OPCIONES
+        texto, teclado = texto_y_teclado_opciones(ud)
+        await query.edit_message_text(texto, reply_markup=teclado)
+
+    elif datos.startswith("e:"):
+        if "candidatas" not in ud:
+            await query.edit_message_text("Esta consulta ha caducado. Escribe /comer para empezar otra.")
+            return
+        comida = ud["candidatas"][int(datos[2:])][0]
+        fecha_hoy = date.today().isoformat()
+        historial = cargar_historial(RUTA_HISTORIAL)
+        registrar_eleccion(historial, comida, fecha_hoy)
+        actualizar_historial(RUTA_HISTORIAL, historial)
+        # el plato elegido sube un poco en tus gustos
+        preferencias = cargar_preferencias(RUTA_PREFERENCIAS)
+        ajustar_preferencia(preferencias, comida["nombre"], AJUSTE_ELEGIR)
+        guardar_preferencias(RUTA_PREFERENCIAS, preferencias)
+        ud.clear()
+        await query.edit_message_text(f"Apuntado: {comida['nombre']} ({fecha_hoy}). ¡Que aproveche!")
+
+    elif datos.startswith("n"):
+        await boton_nueva(query, ud, datos)
+
+    elif datos.startswith("b:"):
+        await boton_borrar(query, ud, datos)
+
+    elif datos == "cancelar":
+        ud.clear()
+        await query.edit_message_text("Vale, cancelado.")
+
+# hace la siguiente pregunta que falte; si no falta ninguna, recomienda
+# "responder" es la funcion con la que se contesta (editar el mensaje o enviar uno nuevo)
+async def preguntar_o_recomendar(responder, ud, prefijo=""):
+    for indice, (clave, pregunta, _) in enumerate(PREGUNTAS):
+        if ud.get(clave) is None:
+            await responder(prefijo + pregunta, reply_markup=teclado_pregunta(indice))
+            return
+    await mostrar_recomendaciones(responder, ud, prefijo)
+
+# resumen de lo que se ha entendido de una frase, para que se vea de un vistazo
+def resumen_entendido(datos):
+    nombres = {clave: textos for clave, _, textos in PREGUNTAS}
+    etiquetas = {"hambre": "hambre", "cansancio": "cansancio", "rapidez": "prisa"}
+    momento = datos["momento"] + (" (por la hora)" if datos["momento_adivinado"] else "")
+    trozos = [momento]
+    for clave in ("hambre", "cansancio", "rapidez"):
+        if datos[clave] is not None:
+            trozos.append(f"{etiquetas[clave]}: {nombres[clave][datos[clave] - 1].lower()}")
+    return "Entendido: " + ", ".join(trozos) + ".\n\n"
+
+# cuando se escribe una frase normal (no un comando)
+async def texto_libre(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not es_dueno(update):
+        return
+    if context.user_data.get("esperando_nombre"):
+        await recibir_nombre(update.message.reply_text, context.user_data, update.message.text)
+        return
+    datos = interpretar_descripcion(update.message.text)
+    ud = context.user_data
+    ud.clear()
+    for clave in ("momento", "hambre", "cansancio", "rapidez"):
+        ud[clave] = datos[clave]
+    await preguntar_o_recomendar(update.message.reply_text, ud, resumen_entendido(datos))
+
+async def mostrar_recomendaciones(responder, ud, prefijo=""):
+    comidas = cargar_comidas(RUTA_COMIDAS)
+    historial = cargar_historial(RUTA_HISTORIAL)
+    fecha_hoy = date.today().isoformat()
+    preferencias = cargar_preferencias(RUTA_PREFERENCIAS)
+    argumentos = (comidas, historial, ud["momento"], ud["hambre"], ud["cansancio"], ud["rapidez"], fecha_hoy)
+
+    candidatas = buscar_candidatas(*argumentos, respetar_dias=True, preferencias=preferencias)
+    aviso = ""
+    if not candidatas:
+        candidatas = buscar_candidatas(*argumentos, respetar_dias=False, preferencias=preferencias)
+        aviso = "Todo lo de este momento se ha comido hace poco, así que incluyo repeticiones.\n\n"
+    if not candidatas:
+        await responder(f"No hay ninguna comida de tipo '{ud['momento']}' en el catálogo.")
+        return
+
+    ud["candidatas"] = candidatas
+    ud["inicio"] = 0
+    texto, teclado = texto_y_teclado_opciones(ud)
+    await responder(prefijo + aviso + texto, reply_markup=teclado)
+
+
+# ---------- añadir comidas al catalogo ----------
+
+TECLADO_SOLO_CANCELAR = InlineKeyboardMarkup([[InlineKeyboardButton("Cancelar", callback_data="cancelar")]])
+
+def teclado_nueva_momento():
+    botones = [InlineKeyboardButton(m.capitalize(), callback_data=f"nm:{m}") for m in MOMENTOS_VALIDOS]
+    return InlineKeyboardMarkup([botones, [InlineKeyboardButton("Cancelar", callback_data="cancelar")]])
+
+def teclado_nueva_pregunta(indice):
+    _, _, textos = PREGUNTAS_NUEVA[indice]
+    botones = [InlineKeyboardButton(t, callback_data=f"np:{indice}:{i + 1}") for i, t in enumerate(textos)]
+    return InlineKeyboardMarkup([botones, [InlineKeyboardButton("Cancelar", callback_data="cancelar")]])
+
+def teclado_nueva_gusto():
+    filas = [
+        [InlineKeyboardButton(str(n), callback_data=f"ng:{n}") for n in range(1, 6)],
+        [InlineKeyboardButton(str(n), callback_data=f"ng:{n}") for n in range(6, 11)],
+        [InlineKeyboardButton("Cancelar", callback_data="cancelar")],
+    ]
+    return InlineKeyboardMarkup(filas)
+
+def resumen_nueva(nueva):
+    return (
+        f"{nueva['nombre'].capitalize()} ({nueva['momento']})\n"
+        f"saciedad {nueva['saciedad']} · tiempo {nueva['tiempo']} · "
+        f"esfuerzo {nueva['esfuerzo']} · gusto {nueva['gusto']}"
+    )
+
+# /nueva o /nueva tortilla de patatas
+async def nueva(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not es_dueno(update):
+        return
+    ud = context.user_data
+    ud.clear()
+    ud["nueva"] = {}
+    if context.args:
+        await recibir_nombre(update.message.reply_text, ud, " ".join(context.args))
+    else:
+        ud["esperando_nombre"] = True
+        await update.message.reply_text("¿Cómo se llama la comida? Escríbeme el nombre.",
+                                        reply_markup=TECLADO_SOLO_CANCELAR)
+
+async def recibir_nombre(responder, ud, texto):
+    nombre = " ".join(texto.lower().split())
+    if not nombre or len(nombre) > 60:
+        await responder("Escríbeme un nombre de entre 1 y 60 letras.", reply_markup=TECLADO_SOLO_CANCELAR)
+        ud["esperando_nombre"] = True
+        return
+    existente = buscar_comida(cargar_comidas(RUTA_COMIDAS), nombre)
+    if existente:
+        await responder(f"«{existente['nombre']}» ya está en el catálogo ({existente['momento']}). "
+                        "Escríbeme otro nombre.", reply_markup=TECLADO_SOLO_CANCELAR)
+        ud["esperando_nombre"] = True
+        return
+    ud["esperando_nombre"] = False
+    ud["nueva"] = {"nombre": nombre}
+    await responder(f"Nueva comida: {nombre}.\n\n¿Para qué momento es?", reply_markup=teclado_nueva_momento())
+
+async def boton_nueva(query, ud, datos):
+    nueva = ud.get("nueva")
+    if not nueva or "nombre" not in nueva:
+        await query.edit_message_text("Esto ha caducado. Escribe /nueva para empezar otra vez.")
+        return
+
+    if datos.startswith("nm:"):
+        nueva["momento"] = datos[3:]
+        await query.edit_message_text(PREGUNTAS_NUEVA[0][1], reply_markup=teclado_nueva_pregunta(0))
+
+    elif datos.startswith("np:"):
+        _, indice, valor = datos.split(":")
+        indice = int(indice)
+        nueva[PREGUNTAS_NUEVA[indice][0]] = int(valor)
+        if indice + 1 < len(PREGUNTAS_NUEVA):
+            await query.edit_message_text(PREGUNTAS_NUEVA[indice + 1][1],
+                                          reply_markup=teclado_nueva_pregunta(indice + 1))
+        else:
+            await query.edit_message_text("¿Cuánto te gusta? (1 = poco, 10 = muchísimo)",
+                                          reply_markup=teclado_nueva_gusto())
+
+    elif datos.startswith("ng:"):
+        nueva["gusto"] = int(datos[3:])
+        teclado = InlineKeyboardMarkup([[
+            InlineKeyboardButton("Guardar", callback_data="nok"),
+            InlineKeyboardButton("Cancelar", callback_data="cancelar"),
+        ]])
+        await query.edit_message_text("¿La guardo así?\n\n" + resumen_nueva(nueva), reply_markup=teclado)
+
+    elif datos == "nok":
+        comidas = cargar_comidas(RUTA_COMIDAS)
+        if buscar_comida(comidas, nueva["nombre"]):
+            ud.clear()
+            await query.edit_message_text(f"«{nueva['nombre']}» ya estaba en el catálogo, no la añado otra vez.")
+            return
+        comida = crear_comida(nueva["nombre"], nueva["momento"], nueva["saciedad"],
+                              nueva["tiempo"], nueva["esfuerzo"], nueva["gusto"])
+        comidas.append(comida)
+        guardar_comidas(RUTA_COMIDAS, comidas)
+        ud.clear()
+        await query.edit_message_text("Guardada en el catálogo:\n\n" + resumen_nueva(comida))
+
+
+# ---------- ver y borrar comidas del catalogo ----------
+
+# flecha si el bot ha aprendido que un plato te gusta mas (↑) o menos (↓) de lo que pusiste
+def flecha_preferencia(ajuste):
+    if ajuste >= 0.5:
+        return " ↑"
+    if ajuste <= -0.5:
+        return " ↓"
+    return ""
+
+def texto_platos(comidas, preferencias=None):
+    preferencias = preferencias or {}
+    lineas = []
+    for momento in MOMENTOS_VALIDOS:
+        nombres = sorted(c["nombre"] for c in comidas if c["momento"] == momento)
+        lineas.append(f"{momento.capitalize()} ({len(nombres)}):")
+        lineas.extend(f"  · {n}{flecha_preferencia(preferencias.get(n, 0))}" for n in nombres)
+        lineas.append("")
+    lineas.append("↑ / ↓: te gusta más / menos de lo que pusiste (lo aprendo de lo que eliges)")
+    lineas.append("/nueva para añadir · /borrar para quitar")
+    return "\n".join(lineas)
+
+async def platos(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not es_dueno(update):
+        return
+    texto = texto_platos(cargar_comidas(RUTA_COMIDAS), cargar_preferencias(RUTA_PREFERENCIAS))
+    await update.message.reply_text(texto)
+
+
+# ---------- /semana ----------
+
+DIAS_SEMANA = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+
+def texto_semana(historial, fecha_hoy):
+    dias, top = resumen_semana(historial, fecha_hoy)
+    if not dias:
+        return "No has apuntado nada en los últimos 7 días. Cuando elijas una comida con /comer, aparecerá aquí."
+    lineas = ["Lo que has comido estos 7 días:\n"]
+    for fecha, entradas in dias:
+        dia = date.fromisoformat(fecha)
+        lineas.append(f"{DIAS_SEMANA[dia.weekday()].capitalize()} {dia.day}/{dia.month}")
+        lineas.extend(f"  · {e['momento']}: {e['nombre_comida']}" for e in entradas)
+    lineas.append("\nLo que más repites (últimos 30 días):")
+    lineas.extend(f"  {i + 1}. {nombre} ({veces} {'vez' if veces == 1 else 'veces'})"
+                  for i, (nombre, veces) in enumerate(top))
+    return "\n".join(lineas)
+
+async def semana(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not es_dueno(update):
+        return
+    historial = cargar_historial(RUTA_HISTORIAL)
+    await update.message.reply_text(texto_semana(historial, date.today().isoformat()))
+
+async def borrar(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not es_dueno(update):
+        return
+    context.user_data.clear()
+    botones = [InlineKeyboardButton(m.capitalize(), callback_data=f"b:m:{m}") for m in MOMENTOS_VALIDOS]
+    teclado = InlineKeyboardMarkup([botones, [InlineKeyboardButton("Cancelar", callback_data="cancelar")]])
+    await update.message.reply_text("¿De qué momento es la comida que quieres borrar?", reply_markup=teclado)
+
+# botones de /borrar: "b:m:cena" (momento), "b:x:4" (comida numero 4), "b:si" (confirmar)
+async def boton_borrar(query, ud, datos):
+    comidas = cargar_comidas(RUTA_COMIDAS)
+
+    if datos.startswith("b:m:"):
+        momento = datos[4:]
+        delmomento = sorted((c["nombre"], i) for i, c in enumerate(comidas) if c["momento"] == momento)
+        if not delmomento:
+            await query.edit_message_text(f"No hay comidas de {momento} en el catálogo.")
+            return
+        filas = [[InlineKeyboardButton(nombre, callback_data=f"b:x:{i}")] for nombre, i in delmomento]
+        filas.append([InlineKeyboardButton("Cancelar", callback_data="cancelar")])
+        await query.edit_message_text("¿Cuál borro?", reply_markup=InlineKeyboardMarkup(filas))
+
+    elif datos.startswith("b:x:"):
+        indice = int(datos[4:])
+        if indice >= len(comidas):
+            await query.edit_message_text("El catálogo ha cambiado. Prueba otra vez con /borrar.")
+            return
+        # se guarda el nombre (no la posicion) para borrar justo la que se ha confirmado
+        ud["borrar"] = comidas[indice]["nombre"]
+        teclado = InlineKeyboardMarkup([[
+            InlineKeyboardButton("Sí, borrar", callback_data="b:si"),
+            InlineKeyboardButton("Cancelar", callback_data="cancelar"),
+        ]])
+        await query.edit_message_text(f"¿Seguro que borro «{ud['borrar']}»?", reply_markup=teclado)
+
+    elif datos == "b:si":
+        nombre = ud.pop("borrar", None)
+        restantes = quitar_comida(comidas, nombre) if nombre else None
+        if restantes is None:
+            await query.edit_message_text("No he encontrado esa comida. Prueba otra vez con /borrar.")
+            return
+        guardar_comidas(RUTA_COMIDAS, restantes)
+        await query.edit_message_text(f"He borrado «{nombre}» del catálogo.")
+
+
+# ---------- avisos diarios ----------
+
+async def enviar_aviso(context: ContextTypes.DEFAULT_TYPE):
+    await context.bot.send_message(
+        context.job.chat_id, "¿Qué comemos? Elige el momento:", reply_markup=teclado_momentos()
+    )
+
+def programar_aviso(application, chat_id, hora_texto):
+    horas, minutos = map(int, hora_texto.split(":"))
+    application.job_queue.run_daily(
+        enviar_aviso,
+        time(horas, minutos, tzinfo=ZONA_HORARIA),
+        chat_id=chat_id,
+        name=f"aviso-{hora_texto}",
+    )
+
+async def aviso(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not es_dueno(update):
+        return
+    try:
+        hora_texto = context.args[0]
+        horas, minutos = map(int, hora_texto.split(":"))
+        time(horas, minutos)  # comprueba que la hora existe
+        hora_texto = f"{horas:02d}:{minutos:02d}"
+    except (IndexError, ValueError):
+        await update.message.reply_text("Escribe la hora así: /aviso 21:00")
+        return
+
+    config = cargar_config()
+    if hora_texto in config["avisos"]:
+        await update.message.reply_text(f"Ya tenías un aviso a las {hora_texto}.")
+        return
+    config["avisos"].append(hora_texto)
+    config["avisos"].sort()
+    guardar_config(config)
+    programar_aviso(context.application, update.effective_chat.id, hora_texto)
+    await update.message.reply_text(f"Hecho. Te escribiré todos los días a las {hora_texto}.")
+
+async def avisos(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not es_dueno(update):
+        return
+    lista = cargar_config()["avisos"]
+    if lista:
+        await update.message.reply_text("Tus avisos diarios: " + ", ".join(lista))
+    else:
+        await update.message.reply_text("No tienes avisos. Crea uno con /aviso 21:00")
+
+async def quitar_avisos(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not es_dueno(update):
+        return
+    for job in context.application.job_queue.jobs():
+        job.schedule_removal()
+    config = cargar_config()
+    config["avisos"] = []
+    guardar_config(config)
+    await update.message.reply_text("He borrado todos los avisos.")
+
+# al arrancar, vuelve a programar los avisos guardados
+async def al_arrancar(application):
+    config = cargar_config()
+    if config["dueno"] is not None:
+        for hora_texto in config["avisos"]:
+            programar_aviso(application, config["dueno"], hora_texto)
+
+
+def main():
+    if not RUTA_TOKEN.exists():
+        print(f"Falta el archivo {RUTA_TOKEN} con el token de BotFather.")
+        return
+    token = RUTA_TOKEN.read_text(encoding="utf-8").strip()
+
+    application = Application.builder().token(token).post_init(al_arrancar).build()
+    application.add_handler(CommandHandler("start", start))
+    application.add_handler(CommandHandler("comer", comer))
+    application.add_handler(CommandHandler("nueva", nueva))
+    application.add_handler(CommandHandler("platos", platos))
+    application.add_handler(CommandHandler("borrar", borrar))
+    application.add_handler(CommandHandler("cancelar", cancelar))
+    application.add_handler(CommandHandler("semana", semana))
+    application.add_handler(CommandHandler("aviso", aviso))
+    application.add_handler(CommandHandler("avisos", avisos))
+    application.add_handler(CommandHandler("quitaravisos", quitar_avisos))
+    application.add_handler(CallbackQueryHandler(boton))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, texto_libre))
+
+    print("Bot en marcha. Pulsa Ctrl+C para pararlo.")
+    application.run_polling()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,20 @@
+# secretos: el token del bot nunca se sube
+token.txt
+*.key
+.env
+
+# datos personales (lo que comes, tus gustos y tu chat de Telegram)
+data/historial*.json
+data/preferencias.json
+data/bot.json
+data/*_backup.json
+data/*.tmp
+
+# registros del bot
+*.log
+bot_log.txt
+bot_err.txt
+
+# archivos que genera Python
+__pycache__/
+*.pyc

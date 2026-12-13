@@ -1,0 +1,130 @@
+# Interprete de frases en lenguaje natural, basado en reglas (gratis y sin internet).
+#
+# Recibe una frase como "quiero cenar algo rapido, estoy reventado"
+# y devuelve los datos que entiende:
+#   {"momento": "cena", "hambre": None, "cansancio": 3, "rapidez": 3}
+# Lo que no entiende se queda en None para preguntarlo despues.
+
+import re
+import unicodedata
+from datetime import datetime
+
+# ---------- reglas ----------
+# Cada campo tiene una lista de (patron, valor). Se revisan en orden y gana
+# el primero que aparezca, por eso los casos con negacion o matices van antes.
+# Los patrones son expresiones regulares sobre el texto en minusculas y sin tildes.
+
+REGLAS_MOMENTO = [
+    (r"desayun|por la manana|primera hora", "desayuno"),
+    (r"almorz|almuerzo|mediodia|medio dia|la comida|de comida|para comer al mediodia", "comida"),
+    (r"\bcen(a|ar|o|amos|are|aremos)\b|por la noche|esta noche", "cena"),
+]
+
+REGLAS_HAMBRE = [
+    (r"algo de hambre|un poco de hambre|hambre normal|algo de apetito", 2),
+    (r"poca hambre|poco hambre|sin hambre|nada de hambre|algo ligero|\bliger[oa]\b|picar algo|\bpicar\b|poco apetito", 1),
+    (r"much[ai]sima hambre|mucha hambre|bastante hambre|hambre de lobo|muert[oa] de hambre|hambrient[oa]|hambron|contundente|que llene|me comeria", 3),
+    (r"\bhambre\b|apetito", 2),
+]
+
+REGLAS_CANSANCIO = [
+    (r"sin ganas|pocas ganas|no tengo ganas|ni ganas|cero ganas", 3),
+    (r"algo cansad|un poco cansad|medio cansad", 2),
+    (r"descansad|con energia|con ganas|ganas de cocinar|me apetece cocinar|frescos?\b|frescas?\b|animad|elaborad|currad", 1),
+    (r"reventad|muy cansad|agotad|destrozad|hech[oa] polvo|fundid|\bvag[oa]\b|pereza|muert[oa](?! de hambre)|sin fuerzas|facil|sencill", 3),
+    (r"cansad", 2),
+]
+
+REGLAS_RAPIDEZ = [
+    (r"algo de prisa|un poco de prisa|prisa normal", 2),
+    (r"sin prisa|tranquil|con calma|tiempo de sobra|mucho tiempo|tengo tiempo|sin agobio|sin presion", 1),
+    (r"rapid|prisa|corriendo|ya mismo|poco tiempo|en nada|express|en un momento|apurad", 3),
+]
+
+# palabras que niegan lo que viene despues (dentro de la misma parte de la frase)
+NEGACION = r"\b(no|nada|ni)\b(?:\s+\w+){0,3}?\s+"
+
+# si se niega el hambre, el cansancio o la prisa, el valor pasa a ser 1
+CLAVES_NEGABLES = {
+    "hambre": r"(?:hambre|apetito)",
+    "cansancio": r"(?:cansad|agotad|reventad)",
+    "rapidez": r"(?:prisa|rapid)",
+}
+
+
+def normalizar(texto):
+    # minusculas y sin tildes: "Cenaré RÁPIDO" -> "cenare rapido"
+    texto = unicodedata.normalize("NFD", texto.lower())
+    texto = "".join(c for c in texto if unicodedata.category(c) != "Mn")
+    # "no se" (no lo sé) no es una negacion de nada, lo quitamos
+    texto = re.sub(r"\bno se\b", " ", texto)
+    return texto
+
+
+def partes_de_la_frase(texto):
+    # trocea por signos de puntuacion y por "y" / "pero",
+    # para que una negacion no afecte a otra parte de la frase
+    trozos = re.split(r"[,.;:!?¡¿\n]|\by\b|\bpero\b", texto)
+    return [t.strip() for t in trozos if t.strip()]
+
+
+def buscar(reglas, partes):
+    for patron, valor in reglas:
+        for parte in partes:
+            if re.search(patron, parte):
+                return valor
+    return None
+
+
+def buscar_negado(clave, partes):
+    patron = NEGACION + r"(?:\w+\s+){0,1}?" + CLAVES_NEGABLES[clave]
+    for parte in partes:
+        if re.search(patron, parte):
+            return True
+    return False
+
+
+def momento_por_hora(hora):
+    if hora < 12:
+        return "desayuno"
+    if hora < 18:
+        return "comida"
+    return "cena"
+
+
+# funcion principal: devuelve un diccionario con los 4 datos (o None si no lo entiende)
+# "momento_adivinado" indica si el momento se ha deducido por la hora
+def interpretar_descripcion(texto, ahora=None):
+    texto = normalizar(texto)
+    partes = partes_de_la_frase(texto)
+
+    resultado = {
+        "momento": buscar(REGLAS_MOMENTO, partes),
+        "hambre": None,
+        "cansancio": None,
+        "rapidez": None,
+        "momento_adivinado": False,
+    }
+
+    reglas = {"hambre": REGLAS_HAMBRE, "cansancio": REGLAS_CANSANCIO, "rapidez": REGLAS_RAPIDEZ}
+    for clave, lista in reglas.items():
+        if buscar_negado(clave, partes):
+            resultado[clave] = 1
+        else:
+            resultado[clave] = buscar(lista, partes)
+
+    if resultado["momento"] is None:
+        ahora = ahora or datetime.now()
+        resultado["momento"] = momento_por_hora(ahora.hour)
+        resultado["momento_adivinado"] = True
+
+    return resultado
+
+
+# para probarlo a mano: py interpretar.py
+if __name__ == "__main__":
+    while True:
+        frase = input("Frase (Enter para salir): ")
+        if not frase:
+            break
+        print(interpretar_descripcion(frase))

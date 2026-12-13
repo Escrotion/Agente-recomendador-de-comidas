@@ -1,0 +1,26 @@
+# Hoja de ruta del recomendador de comidas
+
+Lista de ideas del proyecto. Se marcan con [x] conforme se van terminando.
+
+## Hecho
+
+- [x] Núcleo del recomendador por consola (`main.py`)
+- [x] Arreglos de robustez: momento válido, fecha automática, puntuación con máximos, rutas
+- [x] Bot de Telegram con botones (`/comer`)
+- [x] Avisos diarios (`/aviso`, `/avisos`, `/quitaravisos`)
+- [x] Lenguaje natural por reglas, gratis y sin internet (`interpretar.py`)
+- [x] Gestionar el catálogo desde Telegram: `/nueva`, `/platos`, `/borrar` y `/cancelar`
+- [x] Menú de comandos en Telegram
+- [x] Historial completo (cada comida se apunta, sin pisar la anterior) y `/semana`
+- [x] Aprender de tus gustos (lo que eliges sube, lo que descartas baja)
+
+## Pendiente
+
+- [ ] Funcionar con el PC apagado (servidor gratuito) · descartado de momento: Oracle pide tarjeta
+- [ ] Arranque automático del bot al encender el PC · de momento a mano: doble clic en scripts\iniciar_bot.vbs
+- [ ] Ingredientes: apuntar lo que falta y que el bot lo tenga en cuenta
+- [ ] `/compra`: lista de la compra
+- [ ] `/editar` un plato
+- [ ] Más variedad: no repetir el mismo tipo de plato (p. ej. tres bocadillos en la semana)
+- [ ] Gemini gratis para entender cualquier frase o proponer platos
+- [ ] Separar "elegido" de "comido"

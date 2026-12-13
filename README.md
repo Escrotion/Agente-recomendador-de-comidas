@@ -1,0 +1,68 @@
+# EZ-Food: recomendador de comidas
+
+Bot de Telegram (y programa de consola) que te ayuda a decidir qué comer cada día.
+Le dices cómo estás («quiero cenar algo rápido, estoy reventado») y te propone platos
+de tu catálogo según el hambre, el cansancio, la prisa y lo que te gusta, sin repetir
+lo que has comido hace poco. Va aprendiendo de lo que eliges.
+
+Funciona en tu ordenador, gratis y sin internet más allá de Telegram.
+
+## Instalación (una sola vez)
+
+1. Instala Python desde python.org (incluye el comando `py`).
+2. En la carpeta del proyecto:
+
+   ```powershell
+   py -m pip install -r requirements.txt
+   ```
+
+3. Crea un bot con [@BotFather](https://t.me/BotFather) en Telegram y pega el token
+   que te da en un archivo `token.txt` en la carpeta del proyecto.
+   Ese archivo está en `.gitignore`: **no lo subas nunca**.
+
+## Arrancar el bot
+
+- Doble clic en `scripts\iniciar_bot.vbs`: lo arranca en segundo plano, sin ventana
+  (si ya estaba en marcha, no hace nada).
+- O desde PowerShell: `py bot.py`
+
+La salida queda en `bot_log.txt` y los errores en `bot_err.txt`.
+La primera persona que escribe `/start` al bot queda como su dueña; el bot no responde a nadie más.
+
+## Comandos
+
+| Comando | Qué hace |
+|---|---|
+| *(frase normal)* | «quiero cenar algo rápido»: te recomienda y pregunta lo que falte |
+| `/comer` | recomendación con botones |
+| `/nueva` | añadir un plato al catálogo |
+| `/platos` | ver todos los platos (↑ / ↓ según lo aprendido) |
+| `/borrar` | quitar un plato |
+| `/semana` | lo que has comido esta semana y lo que más repites |
+| `/aviso 21:00` | recordatorio diario a esa hora |
+| `/avisos` · `/quitaravisos` | ver o borrar los recordatorios |
+| `/cancelar` | cancelar lo que estés haciendo |
+
+## Por consola
+
+```powershell
+py main.py
+```
+
+## Tests
+
+```powershell
+py tests/test_main.py
+py tests/test_interpretar.py
+```
+
+## Archivos
+
+- `bot.py`: el bot de Telegram.
+- `main.py`: la lógica del recomendador (y la versión por consola).
+- `interpretar.py`: entiende frases en lenguaje natural con reglas.
+- `data/comidas.json`: el catálogo de platos. Tu historial, tus gustos aprendidos y la
+  configuración del bot también se guardan en `data/`, pero no se suben a GitHub.
+- `docs/`: documentación y [hoja de ruta](docs/HOJA_DE_RUTA.md).
+- `scripts/`: arranque del bot sin ventana.
+- `antiguo/`: versión anterior del intérprete, ya sin uso.

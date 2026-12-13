@@ -1,0 +1,49 @@
+import sys
+from datetime import datetime
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from interpretar import interpretar_descripcion
+
+NOCHE = datetime(2026, 12, 13, 21, 0)
+
+# (frase, momento, hambre, cansancio, rapidez)
+CASOS = [
+    ("Quiero cenar algo rápido, tengo mucha hambre y estoy muy cansado", "cena", 3, 3, 3),
+    ("No tengo mucha hambre", "cena", 1, None, None),
+    ("no estoy cansado y tengo tiempo", "cena", None, 1, 1),
+    ("estoy reventado, algo rápido", "cena", None, 3, 3),
+    ("para desayunar algo ligero sin prisa", "desayuno", 1, None, 1),
+    ("muerto de hambre, a mediodía", "comida", 3, None, None),
+    ("tengo hambre pero no tengo ganas de cocinar", "cena", 2, 3, None),
+    ("me apetece cocinar algo elaborado, hoy no tengo prisa", "cena", None, 1, 1),
+    ("algo de hambre, un poco cansada", "cena", 2, 2, None),
+    ("¿qué ceno? no sé, tengo hambre de lobo", "cena", 3, None, None),
+    ("algo fácil que llene", "cena", 3, 3, None),
+    ("NO TENGO HAMBRE, ALMUERZO", "comida", 1, None, None),
+    ("voy con prisa", "cena", None, None, 3),
+    ("hola", "cena", None, None, None),
+]
+
+
+def test_frases():
+    for frase, momento, hambre, cansancio, rapidez in CASOS:
+        r = interpretar_descripcion(frase, ahora=NOCHE)
+        obtenido = (r["momento"], r["hambre"], r["cansancio"], r["rapidez"])
+        assert obtenido == (momento, hambre, cansancio, rapidez), f"{frase!r}: {obtenido}"
+
+
+def test_momento_por_hora():
+    r = interpretar_descripcion("algo rápido", ahora=datetime(2026, 12, 13, 9, 0))
+    assert r["momento"] == "desayuno" and r["momento_adivinado"]
+    r = interpretar_descripcion("algo para cenar", ahora=datetime(2026, 12, 13, 9, 0))
+    assert r["momento"] == "cena" and not r["momento_adivinado"]
+
+
+if __name__ == "__main__":
+    tests = [f for nombre, f in list(globals().items()) if nombre.startswith("test_")]
+    for test in tests:
+        test()
+        print("OK", test.__name__)
+    print(f"{len(tests)} tests correctos")
