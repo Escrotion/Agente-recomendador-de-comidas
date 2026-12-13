@@ -10,7 +10,7 @@
 
 import json
 import logging
-from datetime import date, time
+from datetime import date, datetime, time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -48,6 +48,11 @@ from main import (
     cargar_despensa,
     cargar_historial,
     cargar_preferencias,
+    confirmar_comido,
+    dar_por_comidos,
+    estado_de,
+    pendientes_de_preguntar,
+    quitar_eleccion,
     crear_comida,
     guardar_comidas,
     guardar_despensa,
@@ -156,6 +161,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "/platos · ver todas las comidas del catálogo\n"
         "/borrar · quitar una comida del catálogo\n"
         "/semana · lo que has comido esta semana\n"
+        "(al elegir un plato te pido que confirmes si te lo has comido)\n"
         "/falta huevos · apuntar que se ha acabado algo (o «se acabaron los huevos»)\n"
         "/tengo · apuntar que ya lo has comprado (o «he comprado huevos»)\n"
         "/despensa · ver lo que falta\n"
@@ -224,14 +230,23 @@ async def boton(update: Update, context: ContextTypes.DEFAULT_TYPE):
         comida = ud["candidatas"][int(datos[2:])][0]
         fecha_hoy = date.today().isoformat()
         historial = cargar_historial(RUTA_HISTORIAL)
-        registrar_eleccion(historial, comida, fecha_hoy)
+        entrada = registrar_eleccion(historial, comida, fecha_hoy, estado="elegido")
         actualizar_historial(RUTA_HISTORIAL, historial)
         # el plato elegido sube un poco en tus gustos
         preferencias = cargar_preferencias(RUTA_PREFERENCIAS)
         ajustar_preferencia(preferencias, comida["nombre"], AJUSTE_ELEGIR)
         guardar_preferencias(RUTA_PREFERENCIAS, preferencias)
+        # se guarda lo que pediste, por si al final no te lo comes y quieres otra recomendacion
+        peticion = {c: ud.get(c) for c in ("momento", "hambre", "cansancio", "rapidez")}
         ud.clear()
-        await query.edit_message_text(f"Apuntado: {comida['nombre']} ({fecha_hoy}). ¡Que aproveche!")
+        ud["ultima_peticion"] = peticion
+        await query.edit_message_text(
+            f"Apuntado: {comida['nombre']}. ¡Que aproveche!\n\n"
+            "Cuando te lo comas, confírmamelo (si no, te lo preguntaré más tarde):",
+            reply_markup=teclado_confirmar(entrada))
+
+    elif datos.startswith("c:"):
+        await boton_confirmar(query, ud, datos)
 
     elif datos.startswith("n"):
         await boton_nueva(query, ud, datos)
@@ -833,7 +848,8 @@ def texto_semana(historial, fecha_hoy):
     for fecha, entradas in dias:
         dia = date.fromisoformat(fecha)
         lineas.append(f"{DIAS_SEMANA[dia.weekday()].capitalize()} {dia.day}/{dia.month}")
-        lineas.extend(f"  · {e['momento']}: {e['nombre_comida']}" for e in entradas)
+        lineas.extend(f"  · {e['momento']}: {e['nombre_comida']}"
+                      f"{' (sin confirmar)' if estado_de(e) == 'elegido' else ''}" for e in entradas)
     lineas.append("\nLo que más repites (últimos 30 días):")
     lineas.extend(f"  {i + 1}. {nombre} ({veces} {'vez' if veces == 1 else 'veces'})"
                   for i, (nombre, veces) in enumerate(top))
@@ -890,6 +906,81 @@ async def boton_borrar(query, ud, datos):
         await query.edit_message_text(f"He borrado «{nombre}» del catálogo.")
 
 
+# ---------- elegido / comido ----------
+
+def teclado_confirmar(entrada):
+    id_eleccion = entrada["elegido_en"]
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("✅ Me lo he comido", callback_data=f"c:si:{id_eleccion}"),
+        InlineKeyboardButton("❌ Al final no", callback_data=f"c:no:{id_eleccion}"),
+    ]])
+
+# botones "c:si:<id>", "c:no:<id>" y "c:otra" (recomendar otra cosa)
+async def boton_confirmar(query, ud, datos):
+    if datos == "c:otra":
+        peticion = ud.get("ultima_peticion")
+        if not peticion or not peticion.get("momento"):
+            await query.edit_message_text("Escribe /comer o dime cómo estás y te recomiendo otra cosa.")
+            return
+        ud.clear()
+        ud.update(peticion)
+        await preguntar_o_recomendar(query.edit_message_text, ud)
+        return
+
+    _, respuesta, id_eleccion = datos.split(":", 2)
+    historial = cargar_historial(RUTA_HISTORIAL)
+    if respuesta == "si":
+        entrada = confirmar_comido(historial, id_eleccion)
+        if entrada is None:
+            await query.edit_message_text("Esa elección ya no está en el historial.")
+            return
+        actualizar_historial(RUTA_HISTORIAL, historial)
+        await query.edit_message_text(f"✅ Anotado: te has comido {entrada['nombre_comida']}.")
+        return
+
+    entrada = quitar_eleccion(historial, id_eleccion)
+    if entrada is None:
+        await query.edit_message_text("Ya estaba confirmado o quitado, no he cambiado nada.")
+        return
+    actualizar_historial(RUTA_HISTORIAL, historial)
+    # se deshace lo que subio en tus gustos al elegirlo
+    preferencias = cargar_preferencias(RUTA_PREFERENCIAS)
+    ajustar_preferencia(preferencias, entrada["nombre_comida"], -AJUSTE_ELEGIR)
+    guardar_preferencias(RUTA_PREFERENCIAS, preferencias)
+    teclado = InlineKeyboardMarkup([[InlineKeyboardButton("¿Te recomiendo otra cosa?", callback_data="c:otra")]])
+    await query.edit_message_text(f"Vale, quito {entrada['nombre_comida']} del historial.", reply_markup=teclado)
+
+def cuando_fue(entrada, hoy):
+    dias = (hoy - date.fromisoformat(entrada["fecha"])).days
+    cuando = {0: "hoy", 1: "ayer"}.get(dias, f"el {date.fromisoformat(entrada['fecha']).day}/"
+                                             f"{date.fromisoformat(entrada['fecha']).month}")
+    momento = {"desayuno": "en el desayuno", "comida": "en la comida", "cena": "en la cena"}.get(
+        entrada["momento"], "")
+    return f"{cuando} {momento}".strip()
+
+# antes de atender cualquier mensaje: da por comido lo que lleva mas de 48 h sin confirmar
+# y pregunta (una sola vez por plato) por lo que lleva mas de 3 h
+async def revisar_pendientes(chat_id, bot_telegram):
+    historial = cargar_historial(RUTA_HISTORIAL)
+    ahora = datetime.now()
+    cambiado = dar_por_comidos(historial, ahora) > 0
+    pendientes = pendientes_de_preguntar(historial, ahora)
+    for entrada in pendientes:
+        entrada["preguntado"] = True
+    if cambiado or pendientes:
+        actualizar_historial(RUTA_HISTORIAL, historial)
+    hoy = date.today()
+    for entrada in pendientes:
+        await bot_telegram.send_message(
+            chat_id, f"Una cosa antes: ¿te comiste {entrada['nombre_comida']} ({cuando_fue(entrada, hoy)})?",
+            reply_markup=teclado_confirmar(entrada))
+
+async def revisar_pendientes_al_escribir(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat is None or update.effective_chat.id != cargar_config()["dueno"]:
+        return
+    await revisar_pendientes(update.effective_chat.id, context.bot)
+
+
 # ---------- avisos diarios ----------
 
 HORAS_TIPICAS = ["08:30", "14:00", "21:00"]
@@ -901,6 +992,7 @@ PARA_MOMENTO = {"desayuno": "para el desayuno", "comida": "para la comida", "cen
 # y se empieza directamente por la primera pregunta
 async def enviar_aviso(context: ContextTypes.DEFAULT_TYPE):
     chat_id = context.job.chat_id
+    await revisar_pendientes(chat_id, context.bot)
     momento = momento_por_hora(int(context.job.data.split(":")[0]))
     ud = context.user_data
     ud.clear()
@@ -1003,6 +1095,8 @@ def main():
     token = RUTA_TOKEN.read_text(encoding="utf-8").strip()
 
     application = Application.builder().token(token).post_init(al_arrancar).build()
+    # grupo -1: se ejecuta antes que los demas y no los bloquea
+    application.add_handler(MessageHandler(filters.TEXT, revisar_pendientes_al_escribir), group=-1)
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("comer", comer))
     application.add_handler(CommandHandler("nueva", nueva))

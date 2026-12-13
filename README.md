@@ -49,6 +49,9 @@ La primera persona que escribe `/start` al bot queda como su dueña; el bot no r
 | `/avisos` · `/quitaravisos` | ver los recordatorios y quitar uno, o borrarlos todos |
 | `/cancelar` | cancelar lo que estés haciendo |
 
+Al elegir un plato queda como «elegido»: confírmalo con «✅ Me lo he comido» o «❌ Al final no».
+Si no contestas, el bot te lo pregunta una vez pasadas 3 horas, y a las 48 horas lo da por comido.
+
 ## Por consola
 
 ```powershell

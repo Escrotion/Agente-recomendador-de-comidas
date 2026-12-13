@@ -1,5 +1,6 @@
 import sys
 import tempfile
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -8,7 +9,9 @@ from main import (calcula_score, viola_regla_dias, buscar_candidatas, registrar_
                   buscar_comida, crear_comida, guardar_comidas, cargar_comidas, quitar_comida,
                   ajustar_preferencia, gusto_efectivo, resumen_semana,
                   clave_ingrediente, apuntar_faltan, apuntar_tengo, ingredientes_que_faltan,
-                  lista_compra, renombrar_en_datos, contar_recientes, penalizacion_variedad)
+                  lista_compra, renombrar_en_datos, contar_recientes, penalizacion_variedad,
+                  estado_de, confirmar_comido, quitar_eleccion, dar_por_comidos, pendientes_de_preguntar,
+                  AJUSTE_ELEGIR)
 
 
 def plato(nombre="x", momento="cena", saciedad=2, tiempo=1, esfuerzo=1, gusto=8):
@@ -183,6 +186,56 @@ def test_tres_bocadillos_seguidos_bajan_los_bocadillos():
     # lo comido hace 3 dias o mas ya no cuenta
     recientes = contar_recientes(historial, comidas, "2026-12-16")
     assert penalizacion_variedad(comidas[0], recientes) == 0
+
+
+AHORA = datetime(2026, 12, 13, 21, 0)
+
+
+def test_entradas_antiguas_cuentan_como_comidas():
+    antigua = {"nombre_comida": "x", "fecha": "2026-07-01", "momento": "cena"}
+    assert estado_de(antigua) == "comido"
+    historial = [antigua]
+    assert dar_por_comidos(historial, AHORA) == 0 and pendientes_de_preguntar(historial, AHORA) == []
+    assert historial == [{"nombre_comida": "x", "fecha": "2026-07-01", "momento": "cena"}]  # sin tocar
+
+
+def test_elegir_y_confirmar():
+    historial = []
+    e = registrar_eleccion(historial, plato("a"), "2026-12-13", estado="elegido", ahora=AHORA)
+    assert estado_de(e) == "elegido" and e["elegido_en"] == "2026-12-13T21:00:00"
+    assert confirmar_comido(historial, e["elegido_en"]) is e and estado_de(e) == "comido"
+    assert quitar_eleccion(historial, e["elegido_en"]) is None      # ya comido: no se quita
+    assert confirmar_comido(historial, "no-existe") is None
+    # por consola se apunta como comido, sin campos nuevos
+    c = registrar_eleccion(historial, plato("b"), "2026-12-13")
+    assert c == {"nombre_comida": "b", "fecha": "2026-12-13", "momento": "cena"}
+
+
+def test_al_final_no_quita_y_deshace_el_gusto():
+    historial, prefs = [], {}
+    e = registrar_eleccion(historial, plato("a"), "2026-12-13", estado="elegido", ahora=AHORA)
+    ajustar_preferencia(prefs, "a", AJUSTE_ELEGIR)
+    assert quitar_eleccion(historial, e["elegido_en"]) is e and historial == []
+    ajustar_preferencia(prefs, "a", -AJUSTE_ELEGIR)
+    assert prefs["a"] == 0
+
+
+def test_recordatorio_a_las_3_horas_y_comido_a_las_48():
+    historial = []
+    e = registrar_eleccion(historial, plato("a"), "2026-12-13", estado="elegido", ahora=AHORA)
+    assert pendientes_de_preguntar(historial, AHORA + timedelta(hours=2, minutes=59)) == []
+    assert pendientes_de_preguntar(historial, AHORA + timedelta(hours=3)) == [e]
+    e["preguntado"] = True
+    assert pendientes_de_preguntar(historial, AHORA + timedelta(hours=5)) == []   # solo una vez
+    assert dar_por_comidos(historial, AHORA + timedelta(hours=47)) == 0
+    assert dar_por_comidos(historial, AHORA + timedelta(hours=48)) == 1
+    assert estado_de(e) == "comido" and "preguntado" not in e
+
+
+def test_regla_dias_cuenta_los_elegidos():
+    historial = []
+    registrar_eleccion(historial, plato("x"), "2026-12-12", estado="elegido", ahora=AHORA)
+    assert viola_regla_dias(plato("x"), historial, "2026-12-13", 3)
 
 
 def test_buscar_y_crear_comida():
