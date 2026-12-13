@@ -39,6 +39,11 @@ La primera persona que escribe `/start` al bot queda como su dueña; el bot no r
 | `/platos` | ver todos los platos (↑ / ↓ según lo aprendido) |
 | `/borrar` | quitar un plato |
 | `/semana` | lo que has comido esta semana y lo que más repites |
+| `/falta huevos` | apuntar que se ha acabado algo (o «se acabaron los huevos») |
+| `/tengo` | apuntar que ya lo has comprado (o «he comprado huevos») |
+| `/despensa` | ver lo que falta |
+| `/compra` | lista de la compra, primero lo que más platos desbloquea |
+| `/ingredientes` | ver o cambiar los ingredientes de un plato |
 | `/aviso 21:00` | recordatorio diario a esa hora |
 | `/avisos` · `/quitaravisos` | ver o borrar los recordatorios |
 | `/cancelar` | cancelar lo que estés haciendo |

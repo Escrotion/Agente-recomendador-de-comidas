@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from interpretar import interpretar_descripcion
+from interpretar import interpretar_descripcion, interpretar_despensa
 
 NOCHE = datetime(2026, 12, 13, 21, 0)
 
@@ -39,6 +39,28 @@ def test_momento_por_hora():
     assert r["momento"] == "desayuno" and r["momento_adivinado"]
     r = interpretar_descripcion("algo para cenar", ahora=datetime(2026, 12, 13, 9, 0))
     assert r["momento"] == "cena" and not r["momento_adivinado"]
+
+
+def test_frases_de_despensa():
+    casos = [
+        ("se acabaron los huevos", ("falta", ["huevos"])),
+        ("Se ha acabado el pan", ("falta", ["pan"])),
+        ("no queda leche en la nevera", ("falta", ["leche"])),
+        ("no hay tomate", ("falta", ["tomate"])),
+        ("me faltan huevos y patatas", ("falta", ["huevos", "patatas"])),
+        ("estoy sin pan", ("falta", ["pan"])),
+        ("he comprado leche, pan y huevos", ("tengo", ["leche", "pan", "huevos"])),
+        ("ya tengo huevos", ("tengo", ["huevos"])),
+        ("compré atún", ("tengo", ["atún"])),
+        ("ya hay pan de molde", ("tengo", ["pan de molde"])),
+    ]
+    for frase, esperado in casos:
+        assert interpretar_despensa(frase) == esperado, f"{frase!r}: {interpretar_despensa(frase)}"
+    # frases de comida o de animo: no deben tocar la despensa
+    for frase in ["quiero cenar algo rápido", "no hay prisa", "me falta tiempo", "no tengo hambre",
+                  "no me quedan ganas de cocinar", "tengo hambre pero no tengo ganas", "hola",
+                  "algo fácil que llene", "no tengo mucha hambre"]:
+        assert interpretar_despensa(frase) is None, frase
 
 
 if __name__ == "__main__":
