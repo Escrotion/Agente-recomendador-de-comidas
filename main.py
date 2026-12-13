@@ -1,7 +1,7 @@
 import json
 import unicodedata
 from collections import Counter
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 # las rutas se calculan a partir de la carpeta donde esta este archivo,
@@ -22,6 +22,10 @@ AJUSTE_MAXIMO = 2
 TIPOS = ["bocadillo", "tostada", "pasta", "arroz", "carne", "pescado", "legumbre", "huevo", "pizza",
          "dulce", "otro"]
 PENALIZACION_TIPO = 1.5
+# elegido / comido: al elegir un plato queda "elegido" hasta que confirmas que te lo has comido.
+# Pasadas estas horas sin confirmar se te pregunta una vez; pasadas las otras, se da por comido.
+HORAS_PARA_PREGUNTAR = 3
+HORAS_PARA_DAR_POR_COMIDO = 48
 MOMENTOS_VALIDOS = ["desayuno", "comida", "cena"]
 NUM_OPCIONES = 3
 
@@ -323,12 +327,67 @@ def buscar_candidatas(comidas, historial, momento_dia, hambre, cansancio,
 
 # funcion que guarda la comida elegida en el historial
 # cada eleccion es una entrada nueva, asi queda el historial completo
-def registrar_eleccion(historial, comida_elegida, fecha_hoy):
-    historial.append({
+# por consola se apunta directamente como comida; el bot la apunta como "elegido"
+# (con "elegido_en", la fecha y hora exactas, que sirve tambien para identificarla)
+# devuelve la entrada creada
+def registrar_eleccion(historial, comida_elegida, fecha_hoy, estado="comido", ahora=None):
+    entrada = {
         "nombre_comida": comida_elegida["nombre"],
         "fecha": fecha_hoy,
         "momento": comida_elegida["momento"]
-    })
+    }
+    if estado == "elegido":
+        entrada["estado"] = "elegido"
+        entrada["elegido_en"] = (ahora or datetime.now()).isoformat(timespec="seconds")
+    historial.append(entrada)
+    return entrada
+
+# ---------- elegido / comido ----------
+# las entradas antiguas no tienen "estado": cuentan como comidas
+# las "elegido" sin confirmar cuentan como comidas para la regla de dias y la variedad
+
+def estado_de(entrada):
+    return entrada.get("estado", "comido")
+
+def buscar_eleccion(historial, id_eleccion):
+    for entrada in historial:
+        if entrada.get("elegido_en") == id_eleccion:
+            return entrada
+    return None
+
+# marca como comida una eleccion; devuelve la entrada (o None si ya no esta)
+def confirmar_comido(historial, id_eleccion):
+    entrada = buscar_eleccion(historial, id_eleccion)
+    if entrada is not None:
+        entrada["estado"] = "comido"
+        entrada.pop("preguntado", None)
+    return entrada
+
+# quita una eleccion que al final no se comio; devuelve la entrada quitada (o None)
+def quitar_eleccion(historial, id_eleccion):
+    entrada = buscar_eleccion(historial, id_eleccion)
+    if entrada is not None and estado_de(entrada) == "elegido":
+        historial.remove(entrada)
+        return entrada
+    return None
+
+# las elecciones sin confirmar con mas de 48 h pasan a comidas; devuelve cuantas
+def dar_por_comidos(historial, ahora):
+    limite = ahora - timedelta(hours=HORAS_PARA_DAR_POR_COMIDO)
+    cambiadas = 0
+    for entrada in historial:
+        if estado_de(entrada) == "elegido" and datetime.fromisoformat(entrada["elegido_en"]) <= limite:
+            entrada["estado"] = "comido"
+            entrada.pop("preguntado", None)
+            cambiadas += 1
+    return cambiadas
+
+# elecciones sin confirmar con mas de 3 h por las que todavia no se ha preguntado
+def pendientes_de_preguntar(historial, ahora):
+    limite = ahora - timedelta(hours=HORAS_PARA_PREGUNTAR)
+    return [e for e in historial
+            if estado_de(e) == "elegido" and not e.get("preguntado")
+            and datetime.fromisoformat(e["elegido_en"]) <= limite]
 
 # funcion que resume lo comido: los ultimos 7 dias agrupados por dia (mas reciente primero)
 # y los 3 platos que mas se repiten en los ultimos 30 dias
