@@ -3,7 +3,7 @@
 Bot de Telegram (y programa de consola) que te ayuda a decidir qué comer cada día.
 Le dices cómo estás («quiero cenar algo rápido, estoy reventado») y te propone platos
 de tu catálogo según el hambre, el cansancio, la prisa y lo que te gusta, sin repetir
-lo que has comido hace poco. Va aprendiendo de lo que eliges.
+lo que has comido hace poco y variando el tipo de plato (nada de tres bocadillos seguidos). Va aprendiendo de lo que eliges.
 
 Funciona en tu ordenador, gratis y sin internet más allá de Telegram.
 

@@ -17,6 +17,11 @@ DIAS_MINIMOS = 3
 AJUSTE_ELEGIR = 0.3
 AJUSTE_DESCARTAR = -0.1
 AJUSTE_MAXIMO = 2
+# variedad: cada plato tiene un "tipo" (bocadillo, pasta...) y se restan estos puntos
+# por cada vez que has comido OTRO plato de ese mismo tipo en los ultimos DIAS_MINIMOS dias
+TIPOS = ["bocadillo", "tostada", "pasta", "arroz", "carne", "pescado", "legumbre", "huevo", "pizza",
+         "dulce", "otro"]
+PENALIZACION_TIPO = 1.5
 MOMENTOS_VALIDOS = ["desayuno", "comida", "cena"]
 NUM_OPCIONES = 3
 
@@ -149,7 +154,7 @@ def renombrar_en_datos(historial, preferencias, viejo, nuevo):
         preferencias[nuevo] = preferencias.pop(viejo)
 
 # funcion que crea el diccionario de una comida nueva con el mismo formato que el catalogo
-def crear_comida(nombre, momento, saciedad, tiempo, esfuerzo, gusto, ingredientes=None):
+def crear_comida(nombre, momento, saciedad, tiempo, esfuerzo, gusto, ingredientes=None, tipo=None):
     comida = {
         "nombre": " ".join(nombre.lower().split()),
         "momento": momento,
@@ -158,6 +163,8 @@ def crear_comida(nombre, momento, saciedad, tiempo, esfuerzo, gusto, ingrediente
         "esfuerzo": esfuerzo,
         "gusto": gusto,
     }
+    if tipo:
+        comida["tipo"] = tipo
     if ingredientes:
         comida["ingredientes"] = ingredientes
     return comida
@@ -269,6 +276,32 @@ def pedir_momento():
             return momento
         print(f"Momento no válido. Escribe uno de estos: {opciones}.")
 
+# ---------- variedad ----------
+# Regla: si en los ultimos DIAS_MINIMOS dias (hoy incluido) has comido platos de un tipo,
+# los demas platos de ese tipo bajan PENALIZACION_TIPO puntos por cada vez.
+# El propio plato no cuenta, porque a ese ya lo aparta la regla de los dias.
+# Ejemplo: bocadillo de pavo ayer y bocadillo de atun hoy -> el bocadillo de lomo baja 3 puntos,
+# y el bocadillo de pavo baja 1.5 (solo cuenta el de atun).
+
+def contar_recientes(historial, comidas, fecha_hoy_str):
+    tipo_de = {c["nombre"]: c.get("tipo") for c in comidas}
+    hoy = date.fromisoformat(fecha_hoy_str)
+    por_tipo, por_nombre = Counter(), Counter()
+    for entrada in historial:
+        dias = (hoy - date.fromisoformat(entrada["fecha"])).days
+        tipo = tipo_de.get(entrada["nombre_comida"])
+        if 0 <= dias < DIAS_MINIMOS and tipo:
+            por_tipo[tipo] += 1
+            por_nombre[entrada["nombre_comida"]] += 1
+    return por_tipo, por_nombre
+
+def penalizacion_variedad(comida, recientes):
+    por_tipo, por_nombre = recientes
+    tipo = comida.get("tipo")
+    if not tipo:
+        return 0
+    return PENALIZACION_TIPO * (por_tipo[tipo] - por_nombre[comida["nombre"]])
+
 # funcion que crea la lista de candidatas (comida, score)
 # si "respetar_dias" es False, se ignora la regla de los dias minimos
 # "faltan" es la lista de ingredientes que no hay: los platos que los necesitan
@@ -276,12 +309,14 @@ def pedir_momento():
 def buscar_candidatas(comidas, historial, momento_dia, hambre, cansancio,
                       rapidez, fecha_hoy, respetar_dias, preferencias=None, faltan=None):
     candidatas = []
+    recientes = contar_recientes(historial, comidas, fecha_hoy)
     for comida in comidas:
         if comida["momento"] != momento_dia:
             continue
         if respetar_dias and viola_regla_dias(comida, historial, fecha_hoy, DIAS_MINIMOS):
             continue
         score_comida = calcula_score(comida, hambre, cansancio, rapidez, preferencias)
+        score_comida -= penalizacion_variedad(comida, recientes)
         candidatas.append((comida, score_comida))
     candidatas.sort(key=lambda x: (bool(ingredientes_que_faltan(x[0], faltan)), -x[1]))
     return candidatas
