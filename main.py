@@ -139,6 +139,15 @@ def quitar_comida(comidas, nombre):
         return None
     return restantes
 
+# cuando un plato cambia de nombre, el historial y los gustos aprendidos
+# siguen apuntando al nombre viejo: esta funcion los pasa al nombre nuevo
+def renombrar_en_datos(historial, preferencias, viejo, nuevo):
+    for entrada in historial:
+        if entrada["nombre_comida"] == viejo:
+            entrada["nombre_comida"] = nuevo
+    if viejo in preferencias:
+        preferencias[nuevo] = preferencias.pop(viejo)
+
 # funcion que crea el diccionario de una comida nueva con el mismo formato que el catalogo
 def crear_comida(nombre, momento, saciedad, tiempo, esfuerzo, gusto, ingredientes=None):
     comida = {
