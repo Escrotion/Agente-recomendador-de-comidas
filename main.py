@@ -293,7 +293,8 @@ def contar_recientes(historial, comidas, fecha_hoy_str):
     por_tipo, por_nombre = Counter(), Counter()
     for entrada in historial:
         dias = (hoy - date.fromisoformat(entrada["fecha"])).days
-        tipo = tipo_de.get(entrada["nombre_comida"])
+        # los platos que propone Gemini y no se guardan en el catalogo llevan el tipo en el historial
+        tipo = tipo_de.get(entrada["nombre_comida"]) or entrada.get("tipo")
         if 0 <= dias < DIAS_MINIMOS and tipo:
             por_tipo[tipo] += 1
             por_nombre[entrada["nombre_comida"]] += 1

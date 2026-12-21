@@ -25,7 +25,7 @@ from telegram.ext import (
     filters,
 )
 
-from gemini import completar_huecos, hace_falta_gemini, interpretar_con_gemini
+from gemini import completar_huecos, hace_falta_gemini, interpretar_con_gemini, proponer_platos
 from interpretar import (interpretar_descripcion, interpretar_despensa, leer_hora, momento_por_hora,
                          separar_cosas)
 
@@ -46,6 +46,7 @@ from main import (
     apuntar_tengo,
     buscar_candidatas,
     buscar_comida,
+    buscar_eleccion,
     cargar_comidas,
     cargar_despensa,
     cargar_historial,
@@ -123,6 +124,8 @@ def teclado_pregunta(indice):
     botones = [InlineKeyboardButton(t, callback_data=f"p:{indice}:{i + 1}") for i, t in enumerate(textos)]
     return InlineKeyboardMarkup([botones])
 
+BOTON_IDEAS = InlineKeyboardButton("✨ Proponme algo nuevo", callback_data="ia")
+
 def texto_y_teclado_opciones(user_data):
     candidatas = user_data["candidatas"]
     inicio = user_data["inicio"]
@@ -146,6 +149,9 @@ def texto_y_teclado_opciones(user_data):
         extra.append(InlineKeyboardButton("Ninguna, ver más", callback_data="mas"))
     extra.append(InlineKeyboardButton("Cancelar", callback_data="cancelar"))
     filas.append(extra)
+    # cuando ya has dicho que ninguna, o no queda nada mas que enseñar
+    if inicio > 0 or inicio + NUM_OPCIONES >= len(candidatas):
+        filas.append([BOTON_IDEAS])
     if user_data.get("ajustable"):
         filas.append([InlineKeyboardButton("⚙️ Ajustar hambre, cansancio o prisa", callback_data="aj")])
     return "\n".join(lineas), InlineKeyboardMarkup(filas)
@@ -160,7 +166,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "¡Hola! Te ayudo a elegir qué comer.\n\n"
         "Escríbeme cómo estás, por ejemplo: «quiero cenar algo rápido, estoy reventado».\n"
-        "Lo que no me digas de hambre, cansancio o prisa lo doy por normal; puedes cambiarlo con ⚙️ Ajustar.\n\n"
+        "Lo que no me digas de hambre, cansancio o prisa lo doy por normal; puedes cambiarlo con ⚙️ Ajustar.\n"
+        "Si no te convence ningún plato, pulsa «Ninguna, ver más» y luego ✨ Proponme algo nuevo.\n\n"
         "/comer · pedir una recomendación con botones\n"
         "/nueva · añadir una comida al catálogo\n"
         "/platos · ver todas las comidas del catálogo\n"
@@ -204,6 +211,12 @@ async def boton(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if datos.startswith("ed:"):
         await boton_editar(query, ud, datos)
+
+    elif datos.startswith("ia"):
+        await boton_ideas(query, ud, datos)
+
+    elif datos.startswith("g:"):
+        await boton_guardar_idea(query, datos)
 
     elif datos.startswith("aj"):
         await boton_ajustar(query, ud, datos)
@@ -387,7 +400,9 @@ async def mostrar_recomendaciones(responder, ud, prefijo=""):
         candidatas = buscar_candidatas(*argumentos, respetar_dias=False, preferencias=preferencias, faltan=faltan)
         aviso = "Todo lo de este momento se ha comido hace poco, así que incluyo repeticiones.\n\n"
     if not candidatas:
-        await responder(f"No hay ninguna comida de tipo '{ud['momento']}' en el catálogo.")
+        ud["candidatas"], ud["faltan"] = [], faltan
+        await responder(f"No hay ninguna comida de tipo '{ud['momento']}' en el catálogo.",
+                        reply_markup=InlineKeyboardMarkup([[BOTON_IDEAS]]))
         return
 
     ud["candidatas"] = candidatas
@@ -395,6 +410,116 @@ async def mostrar_recomendaciones(responder, ud, prefijo=""):
     ud["inicio"] = 0
     texto, teclado = texto_y_teclado_opciones(ud)
     await responder(prefijo + aviso + texto, reply_markup=teclado)
+
+
+# ---------- platos nuevos propuestos por Gemini ----------
+
+def texto_y_teclado_ideas(ud):
+    lineas = ["✨ Ideas nuevas (con IA):\n"]
+    filas = []
+    for i, idea in enumerate(ud["ideas"]):
+        lineas.append(f"{i + 1}. {idea['nombre'].capitalize()}\n"
+                      f"    {idea['descripcion']}\n"
+                      f"    saciedad {idea['saciedad']} · tiempo {idea['tiempo']} · esfuerzo {idea['esfuerzo']}\n"
+                      f"    ingredientes: {', '.join(idea['ingredientes'])}")
+        falta = ingredientes_que_faltan(idea, ud.get("faltan"))
+        if falta:
+            lineas.append(f"    ⚠️ te falta: {', '.join(falta)}")
+        filas.append([InlineKeyboardButton(f"{i + 1}. {idea['nombre']}", callback_data=f"ia:{i}")])
+    filas.append([InlineKeyboardButton("🔄 Otras ideas", callback_data="ia")])
+    ultima = [InlineKeyboardButton("Cancelar", callback_data="cancelar")]
+    if ud["candidatas"]:
+        ultima.insert(0, InlineKeyboardButton("« Mis platos", callback_data="ia:volver"))
+    filas.append(ultima)
+    return "\n".join(lineas), InlineKeyboardMarkup(filas)
+
+# "ia" (pedir ideas u otras ideas), "ia:<indice>" (elegir una) y "ia:volver" (a los platos del catalogo)
+async def boton_ideas(query, ud, datos):
+    if "candidatas" not in ud or (datos not in ("ia", "ia:volver") and "ideas" not in ud):
+        await query.edit_message_text("Esta consulta ha caducado. Escribe /comer para empezar otra.")
+        return
+
+    if datos == "ia":
+        await query.edit_message_text("✨ Pensando ideas nuevas…")
+        peticion = {c: ud[c] for c in ("momento", "hambre", "cansancio", "rapidez")}
+        catalogo = [c["nombre"] for c in cargar_comidas(RUTA_COMIDAS)]
+        ya_propuestos = ud.setdefault("ideas_vistas", [])
+        # en un hilo aparte, para que el bot no se quede parado mientras espera la respuesta
+        ideas = await asyncio.to_thread(proponer_platos, peticion, catalogo, list(ya_propuestos))
+        if ideas:
+            ud["ideas"] = ideas
+            ya_propuestos.extend(i["nombre"] for i in ideas)
+            texto, teclado = texto_y_teclado_ideas(ud)
+            await query.edit_message_text(texto, reply_markup=teclado)
+            return
+        aviso = "Ahora no puedo proponer platos nuevos. Prueba dentro de un rato."
+        if not ud["candidatas"]:
+            await query.edit_message_text(aviso, reply_markup=InlineKeyboardMarkup([[BOTON_IDEAS]]))
+            return
+        texto, teclado = texto_y_teclado_opciones(ud)
+        await query.edit_message_text(f"{aviso}\n\n{texto}", reply_markup=teclado)
+        return
+
+    if datos == "ia:volver":
+        texto, teclado = texto_y_teclado_opciones(ud)
+        await query.edit_message_text(texto, reply_markup=teclado)
+        return
+
+    idea = ud["ideas"][int(datos[3:])]
+    plato = {c: idea[c] for c in ("nombre", "tipo", "saciedad", "tiempo", "esfuerzo", "ingredientes")}
+    plato["momento"] = ud["momento"]
+    historial = cargar_historial(RUTA_HISTORIAL)
+    entrada = registrar_eleccion(historial, plato, date.today().isoformat(), estado="elegido")
+    # el tipo cuenta para la variedad; "plato_nuevo" son los datos para guardarlo si te lo comes
+    entrada["tipo"] = plato["tipo"]
+    entrada["plato_nuevo"] = plato
+    actualizar_historial(RUTA_HISTORIAL, historial)
+    peticion = {c: ud.get(c) for c in ("momento", "hambre", "cansancio", "rapidez")}
+    ud.clear()
+    ud["ultima_peticion"] = peticion
+    await query.edit_message_text(
+        f"Apuntado: {plato['nombre']}. ¡Que aproveche!\n{idea['descripcion']}\n"
+        f"Ingredientes: {', '.join(plato['ingredientes'])}\n\n"
+        "Cuando te lo comas, confírmamelo (si no, te lo preguntaré más tarde) "
+        "y podrás guardarlo en tu catálogo:",
+        reply_markup=teclado_confirmar(entrada))
+
+# al confirmar un plato que no esta en el catalogo: "g:si:<id>", "g:no:<id>" y "g:<gusto>:<id>"
+def teclado_guardar_idea(id_eleccion):
+    return InlineKeyboardMarkup([[InlineKeyboardButton("Sí, guárdalo", callback_data=f"g:si:{id_eleccion}"),
+                                  InlineKeyboardButton("No", callback_data=f"g:no:{id_eleccion}")]])
+
+async def boton_guardar_idea(query, datos):
+    _, respuesta, id_eleccion = datos.split(":", 2)
+    historial = cargar_historial(RUTA_HISTORIAL)
+    entrada = buscar_eleccion(historial, id_eleccion)
+    plato = entrada.get("plato_nuevo") if entrada else None
+    if not plato:
+        await query.edit_message_text("Este plato ya estaba guardado o descartado, no he cambiado nada.")
+        return
+    if respuesta == "si":
+        botones = [InlineKeyboardButton(str(n), callback_data=f"g:{n}:{id_eleccion}") for n in range(1, 11)]
+        await query.edit_message_text(f"¿Cuánto te ha gustado {plato['nombre']}? (1 = poco, 10 = muchísimo)",
+                                      reply_markup=InlineKeyboardMarkup([botones[:5], botones[5:]]))
+        return
+
+    # el historial se queda con el plato en los dos casos; lo que sobra son los datos para guardarlo
+    del entrada["plato_nuevo"]
+    if respuesta == "no":
+        actualizar_historial(RUTA_HISTORIAL, historial)
+        await query.edit_message_text(f"Vale, {plato['nombre']} se queda solo en tu historial.")
+        return
+    comidas = cargar_comidas(RUTA_COMIDAS)
+    if buscar_comida(comidas, plato["nombre"]):
+        actualizar_historial(RUTA_HISTORIAL, historial)
+        await query.edit_message_text(f"«{plato['nombre']}» ya estaba en el catálogo, no lo añado otra vez.")
+        return
+    comida = crear_comida(plato["nombre"], plato["momento"], plato["saciedad"], plato["tiempo"],
+                          plato["esfuerzo"], int(respuesta), plato["ingredientes"], plato["tipo"])
+    comidas.append(comida)
+    guardar_comidas(RUTA_COMIDAS, comidas)
+    actualizar_historial(RUTA_HISTORIAL, historial)
+    await query.edit_message_text("Guardado en el catálogo (se cambia con /editar):\n\n" + resumen_nueva(comida))
 
 
 # ---------- añadir comidas al catalogo ----------
@@ -986,7 +1111,12 @@ async def boton_confirmar(query, ud, datos):
             await query.edit_message_text("Esa elección ya no está en el historial.")
             return
         actualizar_historial(RUTA_HISTORIAL, historial)
-        await query.edit_message_text(f"✅ Anotado: te has comido {entrada['nombre_comida']}.")
+        texto = f"✅ Anotado: te has comido {entrada['nombre_comida']}."
+        if entrada.get("plato_nuevo"):
+            await query.edit_message_text(f"{texto}\n\n¿Lo guardo en tu catálogo para otras veces?",
+                                          reply_markup=teclado_guardar_idea(id_eleccion))
+            return
+        await query.edit_message_text(texto)
         return
 
     entrada = quitar_eleccion(historial, id_eleccion)
@@ -994,10 +1124,11 @@ async def boton_confirmar(query, ud, datos):
         await query.edit_message_text("Ya estaba confirmado o quitado, no he cambiado nada.")
         return
     actualizar_historial(RUTA_HISTORIAL, historial)
-    # se deshace lo que subio en tus gustos al elegirlo
-    preferencias = cargar_preferencias(RUTA_PREFERENCIAS)
-    ajustar_preferencia(preferencias, entrada["nombre_comida"], -AJUSTE_ELEGIR)
-    guardar_preferencias(RUTA_PREFERENCIAS, preferencias)
+    # se deshace lo que subio en tus gustos al elegirlo (los platos de Gemini no suben al elegirlos)
+    if not entrada.get("plato_nuevo"):
+        preferencias = cargar_preferencias(RUTA_PREFERENCIAS)
+        ajustar_preferencia(preferencias, entrada["nombre_comida"], -AJUSTE_ELEGIR)
+        guardar_preferencias(RUTA_PREFERENCIAS, preferencias)
     teclado = InlineKeyboardMarkup([[InlineKeyboardButton("¿Te recomiendo otra cosa?", callback_data="c:otra")]])
     await query.edit_message_text(f"Vale, quito {entrada['nombre_comida']} del historial.", reply_markup=teclado)
 

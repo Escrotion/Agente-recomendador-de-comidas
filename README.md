@@ -24,7 +24,11 @@ Funciona en tu ordenador, gratis y sin internet más allá de Telegram
 ## Gemini (opcional)
 
 Con una clave gratuita de Gemini, la IA de Google, el bot entiende también frases que las
-reglas no pillan. Sin clave, o si Gemini falla, todo sigue funcionando con las reglas.
+reglas no pillan y te propone platos nuevos. Sin clave, o si Gemini falla, el resto sigue
+funcionando con las reglas y tu catálogo.
+
+Si no te convence ningún plato, pulsa «Ninguna, ver más» y luego «✨ Proponme algo nuevo»: te
+da 3 ideas que no están en tu catálogo. Si te comes una, al confirmarlo puedes guardarla.
 
 1. Entra en [Google AI Studio](https://aistudio.google.com/apikey) con tu cuenta de Google y
    pulsa «Get API key». Es gratis y no pide tarjeta.
@@ -39,8 +43,14 @@ reglas no pillan. Sin clave, o si Gemini falla, todo sigue funcionando con las r
 No hace falta reiniciar el bot. Lo que haya entendido Gemini sale marcado como «(con IA)».
 
 **Privacidad:** en la capa gratuita, Google puede usar lo que se le envía para mejorar sus
-productos. El bot solo le envía la frase que escribes, y solo cuando las reglas no entienden
-al menos dos datos de hambre, cansancio y prisa. Nunca envía tu historial ni tus platos.
+productos. El bot solo le envía:
+
+- la frase que escribes, y solo cuando las reglas no entienden al menos dos datos de hambre,
+  cansancio y prisa;
+- al pedir ideas nuevas: el momento, el hambre, el cansancio, la prisa y los nombres que Gemini
+  ya te haya propuesto en esa consulta.
+
+Nunca envía tu historial, tus platos, tus gustos ni tu despensa.
 
 ## Arrancar el bot
 
@@ -93,7 +103,7 @@ py tests/test_gemini.py
 - `bot.py`: el bot de Telegram.
 - `main.py`: la lógica del recomendador (y la versión por consola).
 - `interpretar.py`: entiende frases en lenguaje natural con reglas.
-- `gemini.py`: pide ayuda a Gemini cuando las reglas se quedan cortas.
+- `gemini.py`: pide ayuda a Gemini para entender frases y proponer platos nuevos.
 - `data/comidas.json`: el catálogo de platos. Tu historial, tus gustos aprendidos y la
   configuración del bot también se guardan en `data/`, pero no se suben a GitHub.
 - `docs/`: documentación y [hoja de ruta](docs/HOJA_DE_RUTA.md).

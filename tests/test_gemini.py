@@ -7,7 +7,7 @@ import logging
 import sys
 import tempfile
 import urllib.error
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import bot
 import gemini
 from interpretar import interpretar_descripcion
+from main import contar_recientes
 
 NOCHE = datetime(2026, 12, 13, 21, 0)
 CLAVE = "clave-secreta-de-prueba"
@@ -184,19 +185,28 @@ PLATOS = [{"nombre": f"plato {i}", "momento": m, "saciedad": 2, "tiempo": 1, "es
 
 # el bot sin Telegram, con un catalogo de prueba en una carpeta temporal (no toca tus datos)
 class BotDePrueba:
-    def __init__(self, de_gemini=None):
+    def __init__(self, de_gemini=None, ideas=None):
         self.ud = {}
         self.de_gemini = de_gemini
+        self.ideas = ideas
+        self.temporal = tempfile.TemporaryDirectory()
+        self.carpeta = Path(self.temporal.name)
+        self.guardar("comidas.json", PLATOS)
+
+    def guardar(self, archivo, datos):
+        (self.carpeta / archivo).write_text(json.dumps(datos), encoding="utf-8")
+
+    def leer(self, archivo):
+        ruta = self.carpeta / archivo
+        return json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else None
 
     def ejecutar(self, funcion, update):
-        with tempfile.TemporaryDirectory() as carpeta:
-            carpeta = Path(carpeta)
-            (carpeta / "comidas.json").write_text(json.dumps(PLATOS), encoding="utf-8")
-            with patch.multiple(bot, RUTA_COMIDAS=carpeta / "comidas.json", RUTA_HISTORIAL=carpeta / "h.json",
-                                RUTA_PREFERENCIAS=carpeta / "p.json", RUTA_DESPENSA=carpeta / "d.json"), \
-                    patch.object(bot, "es_dueno", return_value=True), \
-                    patch.object(bot, "interpretar_con_gemini", return_value=self.de_gemini) as self.gemini:
-                asyncio.run(funcion(update, SimpleNamespace(user_data=self.ud)))
+        with patch.multiple(bot, RUTA_COMIDAS=self.carpeta / "comidas.json", RUTA_HISTORIAL=self.carpeta / "h.json",
+                            RUTA_PREFERENCIAS=self.carpeta / "p.json", RUTA_DESPENSA=self.carpeta / "d.json"), \
+                patch.object(bot, "es_dueno", return_value=True), \
+                patch.object(bot, "proponer_platos", return_value=self.ideas) as self.proponer, \
+                patch.object(bot, "interpretar_con_gemini", return_value=self.de_gemini) as self.gemini:
+            asyncio.run(funcion(update, SimpleNamespace(user_data=self.ud)))
 
     def guardar_respuesta(self, llamada):
         self.texto = llamada.args[0]
@@ -270,6 +280,184 @@ def test_ajustar_caducado_y_comer_sigue_con_preguntas():
     assert "caducado" in b.texto and b.ud == {}
     b.pulsar("m:cena")
     assert "¿Cuánta hambre tienes?" in b.texto
+
+# ---------- platos nuevos ----------
+
+def idea(nombre="ensalada de pasta", **cambios):
+    return {"nombre": nombre, "tipo": "pasta", "saciedad": 2, "tiempo": 1, "esfuerzo": 1,
+            "ingredientes": ["pasta", "atún"], "descripcion": "Pasta fría con atún.", **cambios}
+
+
+PETICION = {"momento": "cena", "hambre": 3, "cansancio": 2, "rapidez": 1}
+
+
+# como probar(), pero pidiendo platos; "ideas" es lo que responde Gemini
+def probar_ideas(ideas=None, catalogo=(), ya_propuestos=(), **opciones):
+    respuesta = respuesta_con(json.dumps(ideas))
+    with patch.object(gemini, "interpretar_con_gemini",
+                      lambda _: gemini.proponer_platos(PETICION, catalogo, ya_propuestos)):
+        return probar(respuesta, **opciones)
+
+
+def test_ideas_validas_y_sin_repetidas():
+    ideas = [idea("Tortilla de Patata"), idea("arroz con pollo"), idea("ensalada de pasta"),
+             idea("ensaladas de pasta"), idea("crema"), idea("wok"), idea("pisto")]
+    resultado, urlopen, log = probar_ideas(ideas, catalogo=["tortilla de patatas"], ya_propuestos=["pollo con arroz"])
+    assert [i["nombre"] for i in resultado] == ["ensalada de pasta", "crema", "wok"] and log == ""
+    assert urlopen.call_args.kwargs["timeout"] == 15
+
+
+def test_ideas_invalidas_se_descartan():
+    malas = [idea(""), idea("x" * 41), idea(tipo="sopa"), idea(tipo=["pasta"]), idea(saciedad=4), idea(tiempo="1"),
+             idea(esfuerzo=True), idea(ingredientes=["pan"]), idea(ingredientes=[str(n) for n in range(7)]),
+             idea(ingredientes=["pan", 3]), idea(ingredientes="pan"), idea(descripcion=None), "hola", None]
+    resultado, _, _ = probar_ideas([*malas, idea("buena")])
+    assert [i["nombre"] for i in resultado] == ["buena"]
+    for respuesta in (malas, [], {"platos": []}, None):
+        resultado, _, log = probar_ideas(respuesta)
+        assert resultado is None and "Gemini no disponible" in log
+
+
+def test_al_pedir_ideas_no_se_envia_el_catalogo():
+    _, urlopen, _ = probar_ideas([idea()], catalogo=["plato secreto"], ya_propuestos=["gazpacho"])
+    enviado = urlopen.call_args.args[0].data.decode()
+    texto = json.loads(enviado)["contents"][0]["parts"][0]["text"]
+    assert texto == "Momento: cena\nHambre: mucha\nCansancio: medio\nPrisa: sin prisa\nYa propuestos: gazpacho"
+    assert "secreto" not in enviado and CLAVE not in enviado
+
+
+def test_ideas_con_fallos():
+    for fallo in (error_http(429), error_http(503), TimeoutError()):
+        assert probar_ideas(error=fallo)[0] is None
+    resultado, urlopen, _ = probar_ideas([idea()], clave=None)
+    assert resultado is None and not urlopen.called
+
+
+FRASE_COMPLETA = "quiero cenar rápido, estoy reventado y muerto de hambre"
+
+
+def test_boton_de_ideas_solo_tras_ninguna_o_al_final():
+    b = BotDePrueba(ideas=[idea()])
+    b.escribir(FRASE_COMPLETA)
+    assert "ia" in b.botones and "mas" not in b.botones   # solo hay un plato: ya no queda mas que enseñar
+    b.guardar("comidas.json", [{**PLATOS[2], "nombre": f"cena {n}"} for n in range(7)])
+    b.escribir(FRASE_COMPLETA)
+    assert "mas" in b.botones and "ia" not in b.botones
+    b.pulsar("mas")
+    assert "mas" in b.botones and "ia" in b.botones
+    b.pulsar("mas")
+    assert "mas" not in b.botones and "ia" in b.botones
+    assert not b.proponer.called
+
+
+def test_pedir_ideas_y_otras_ideas():
+    b = BotDePrueba(ideas=[idea("wok"), idea("crema")])
+    b.guardar("d.json", {"faltan": ["atún"]})
+    b.escribir(FRASE_COMPLETA)
+    b.pulsar("ia")
+    peticion, catalogo, ya = b.proponer.call_args.args
+    assert peticion == {"momento": "cena", "hambre": 3, "cansancio": 3, "rapidez": 3}
+    assert "plato 2" in catalogo and ya == []
+    assert "1. Wok" in b.texto and "te falta: atún" in b.texto and "Pasta fría con atún." in b.texto
+    assert b.botones == ["ia:0", "ia:1", "ia", "ia:volver", "cancelar"]
+    b.ideas = [idea("pisto")]
+    b.pulsar("ia")
+    assert b.proponer.call_args.args[2] == ["wok", "crema"] and "Pisto" in b.texto
+    b.pulsar("ia:volver")
+    assert "Te recomiendo" in b.texto
+
+
+def test_si_no_hay_ideas_vuelve_a_tus_platos():
+    b = BotDePrueba(ideas=None)
+    b.escribir(FRASE_COMPLETA)
+    b.pulsar("ia")
+    assert b.texto.startswith("Ahora no puedo proponer platos nuevos") and "Te recomiendo" in b.texto
+    assert "e:0" in b.botones
+
+
+def test_momento_sin_platos_en_el_catalogo():
+    b = BotDePrueba(ideas=None)
+    b.guardar("comidas.json", PLATOS[:1])
+    b.escribir(FRASE_COMPLETA)
+    assert "No hay ninguna comida" in b.texto and b.botones == ["ia"]
+    b.pulsar("ia")
+    assert "Ahora no puedo" in b.texto and b.botones == ["ia"]
+    b.ideas = [idea("wok")]
+    b.pulsar("ia")
+    assert b.botones == ["ia:0", "ia", "cancelar"]
+
+
+# elige la idea "wok" y devuelve el bot y el identificador de la eleccion
+def elegir_wok():
+    b = BotDePrueba(ideas=[idea("wok")])
+    b.escribir(FRASE_COMPLETA)
+    b.pulsar("ia")
+    b.pulsar("ia:0")
+    entrada = b.leer("h.json")[0]
+    assert entrada["estado"] == "elegido" and entrada["nombre_comida"] == "wok" and entrada["momento"] == "cena"
+    assert b.leer("comidas.json") == PLATOS and b.leer("p.json") is None   # todavia no se guarda
+    return b, entrada["elegido_en"]
+
+
+def test_comerse_una_idea_y_guardarla():
+    b, id_eleccion = elegir_wok()
+    b.pulsar(f"c:si:{id_eleccion}")
+    assert "¿Lo guardo en tu catálogo" in b.texto and b.botones == [f"g:si:{id_eleccion}", f"g:no:{id_eleccion}"]
+    b.pulsar(f"g:si:{id_eleccion}")
+    assert len(b.botones) == 10 and max(len(x) for x in b.botones) <= 64   # limite de Telegram
+    b.pulsar(f"g:9:{id_eleccion}")
+    assert b.leer("comidas.json")[-1] == {"nombre": "wok", "momento": "cena", "saciedad": 2, "tiempo": 1, "esfuerzo": 1,
+                                          "gusto": 9, "tipo": "pasta", "ingredientes": ["pasta", "atún"]}
+    entrada = b.leer("h.json")[0]
+    assert entrada["estado"] == "comido" and "plato_nuevo" not in entrada
+    b.pulsar(f"g:9:{id_eleccion}")   # pulsar dos veces no lo duplica
+    assert "ya estaba guardado" in b.texto and len(b.leer("comidas.json")) == len(PLATOS) + 1
+
+
+def test_comerse_una_idea_sin_guardarla():
+    b, id_eleccion = elegir_wok()
+    b.pulsar(f"c:si:{id_eleccion}")
+    b.pulsar(f"g:no:{id_eleccion}")
+    historial = b.leer("h.json")
+    assert b.leer("comidas.json") == PLATOS and historial[0]["nombre_comida"] == "wok"
+    # aunque no este en el catalogo, sale en /semana y su tipo cuenta para la variedad
+    hoy = historial[0]["fecha"]
+    assert "cena: wok" in bot.texto_semana(historial, hoy)
+    assert contar_recientes(historial, PLATOS, hoy)[0]["pasta"] == 1
+    b.escribir(FRASE_COMPLETA)
+    assert "Te recomiendo" in b.texto
+
+
+def test_al_final_no_me_como_la_idea():
+    b, id_eleccion = elegir_wok()
+    b.pulsar(f"c:no:{id_eleccion}")
+    assert b.leer("h.json") == [] and b.leer("p.json") is None and b.leer("comidas.json") == PLATOS
+    b.pulsar("c:otra")
+    assert "Te recomiendo" in b.texto
+
+
+def test_el_recordatorio_tambien_ofrece_guardarla():
+    b, id_eleccion = elegir_wok()
+    historial = b.leer("h.json")
+    hace_4_horas = (datetime.now() - timedelta(hours=4)).isoformat(timespec="seconds")
+    historial[0]["elegido_en"] = hace_4_horas
+    b.guardar("h.json", historial)
+    telegram = SimpleNamespace(send_message=AsyncMock())
+    b.ejecutar(lambda *_: bot.revisar_pendientes(1, telegram), None)
+    b.guardar_respuesta(telegram.send_message.call_args)
+    assert b.botones == [f"c:si:{hace_4_horas}", f"c:no:{hace_4_horas}"]
+    b.pulsar(b.botones[0])
+    assert "¿Lo guardo en tu catálogo" in b.texto
+
+
+def test_ideas_caducadas():
+    b = BotDePrueba()
+    for dato in ("ia", "ia:0", "ia:volver"):
+        b.pulsar(dato)
+        assert "caducado" in b.texto
+    b.pulsar("g:si:2026-01-01T00:00:00")
+    assert "no he cambiado nada" in b.texto
+
 
 if __name__ == "__main__":
     tests = [f for nombre, f in list(globals().items()) if nombre.startswith("test_")]
