@@ -8,6 +8,7 @@
 #   2. py bot.py  (o doble clic en scripts\iniciar_bot.vbs para arrancarlo sin ventana)
 #   3. En Telegram, escribe /start a tu bot. El primero que lo haga queda como dueño.
 
+import asyncio
 import json
 import logging
 from datetime import date, datetime, time
@@ -24,6 +25,7 @@ from telegram.ext import (
     filters,
 )
 
+from gemini import completar_huecos, hace_falta_gemini, interpretar_con_gemini
 from interpretar import (interpretar_descripcion, interpretar_despensa, leer_hora, momento_por_hora,
                          separar_cosas)
 
@@ -144,6 +146,8 @@ def texto_y_teclado_opciones(user_data):
         extra.append(InlineKeyboardButton("Ninguna, ver más", callback_data="mas"))
     extra.append(InlineKeyboardButton("Cancelar", callback_data="cancelar"))
     filas.append(extra)
+    if user_data.get("ajustable"):
+        filas.append([InlineKeyboardButton("⚙️ Ajustar hambre, cansancio o prisa", callback_data="aj")])
     return "\n".join(lineas), InlineKeyboardMarkup(filas)
 
 
@@ -155,7 +159,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     await update.message.reply_text(
         "¡Hola! Te ayudo a elegir qué comer.\n\n"
-        "Escríbeme cómo estás, por ejemplo: «quiero cenar algo rápido, estoy reventado».\n\n"
+        "Escríbeme cómo estás, por ejemplo: «quiero cenar algo rápido, estoy reventado».\n"
+        "Lo que no me digas de hambre, cansancio o prisa lo doy por normal; puedes cambiarlo con ⚙️ Ajustar.\n\n"
         "/comer · pedir una recomendación con botones\n"
         "/nueva · añadir una comida al catálogo\n"
         "/platos · ver todas las comidas del catálogo\n"
@@ -199,6 +204,9 @@ async def boton(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if datos.startswith("ed:"):
         await boton_editar(query, ud, datos)
+
+    elif datos.startswith("aj"):
+        await boton_ajustar(query, ud, datos)
 
     elif datos.startswith("m:"):
         ud["momento"] = datos[2:]
@@ -280,15 +288,28 @@ async def preguntar_o_recomendar(responder, ud, prefijo=""):
             return
     await mostrar_recomendaciones(responder, ud, prefijo)
 
+# si la frase dice al menos una de las tres cosas, lo que falte se da por normal (2)
+# para recomendar directamente; en "supuestos" queda lo que no ha dicho
+def suponer_lo_que_falta(datos):
+    claves = [clave for clave, _, _ in PREGUNTAS]
+    faltan = [clave for clave in claves if datos[clave] is None]
+    if len(faltan) == len(claves):
+        return {**datos, "supuestos": []}
+    return {**datos, **{clave: 2 for clave in faltan}, "supuestos": faltan, "ajustable": True}
+
 # resumen de lo que se ha entendido de una frase, para que se vea de un vistazo
 def resumen_entendido(datos):
     nombres = {clave: textos for clave, _, textos in PREGUNTAS}
     etiquetas = {"hambre": "hambre", "cansancio": "cansancio", "rapidez": "prisa"}
     momento = datos["momento"] + (" (por la hora)" if datos["momento_adivinado"] else "")
-    trozos = [momento]
+    con_ia = datos.get("con_ia", [])   # los datos que ha puesto Gemini
+    trozos = [momento + (" (con IA)" if "momento" in con_ia else "")]
     for clave in ("hambre", "cansancio", "rapidez"):
         if datos[clave] is not None:
-            trozos.append(f"{etiquetas[clave]}: {nombres[clave][datos[clave] - 1].lower()}")
+            marca = " (con IA)" if clave in con_ia else ""
+            if clave in datos.get("supuestos", []):
+                marca = " (supuesto)"
+            trozos.append(f"{etiquetas[clave]}: {nombres[clave][datos[clave] - 1].lower()}{marca}")
     return "Entendido: " + ", ".join(trozos) + ".\n\n"
 
 # cuando se escribe una frase normal (no un comando)
@@ -316,11 +337,41 @@ async def texto_libre(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(respuesta)
         return
     datos = interpretar_descripcion(texto)
+    if hace_falta_gemini(datos):
+        # en un hilo aparte, para que el bot no se quede parado mientras espera la respuesta
+        datos = completar_huecos(datos, await asyncio.to_thread(interpretar_con_gemini, texto))
+    datos = suponer_lo_que_falta(datos)
     ud = context.user_data
     ud.clear()
-    for clave in ("momento", "hambre", "cansancio", "rapidez"):
-        ud[clave] = datos[clave]
+    ud.update(datos)
     await preguntar_o_recomendar(update.message.reply_text, ud, resumen_entendido(datos))
+
+# botones para corregir lo entendido: "aj" (que quieres cambiar), "aj:<indice>" (elegir valor),
+# "aj:<indice>:<valor>" (cambiarlo y volver a recomendar) y "aj:volver"
+async def boton_ajustar(query, ud, datos):
+    if not ud.get("ajustable"):
+        await query.edit_message_text("Esta consulta ha caducado. Dime otra vez cómo estás o escribe /comer.")
+        return
+    trozos = datos.split(":")
+    if len(trozos) == 1:
+        etiquetas = ["Hambre", "Cansancio", "Prisa"]
+        filas = [[InlineKeyboardButton(f"{etiquetas[i]}: {textos[ud[clave] - 1].lower()}", callback_data=f"aj:{i}")]
+                 for i, (clave, _, textos) in enumerate(PREGUNTAS)]
+        filas.append([InlineKeyboardButton("« Volver", callback_data="aj:volver")])
+        await query.edit_message_text("¿Qué quieres cambiar?", reply_markup=InlineKeyboardMarkup(filas))
+        return
+    if len(trozos) == 2 and trozos[1] != "volver":
+        _, pregunta, textos = PREGUNTAS[int(trozos[1])]
+        botones = [InlineKeyboardButton(t, callback_data=f"{datos}:{i + 1}") for i, t in enumerate(textos)]
+        await query.edit_message_text(pregunta, reply_markup=InlineKeyboardMarkup([botones]))
+        return
+    if len(trozos) == 3:
+        clave = PREGUNTAS[int(trozos[1])][0]
+        ud[clave] = int(trozos[2])
+        # ahora lo has dicho tu: ni supuesto ni de la IA
+        ud["supuestos"] = [c for c in ud["supuestos"] if c != clave]
+        ud["con_ia"] = [c for c in ud.get("con_ia", []) if c != clave]
+    await mostrar_recomendaciones(query.edit_message_text, ud, resumen_entendido(ud))
 
 async def mostrar_recomendaciones(responder, ud, prefijo=""):
     comidas = cargar_comidas(RUTA_COMIDAS)

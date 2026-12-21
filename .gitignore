@@ -1,5 +1,8 @@
 # secretos: el token del bot nunca se sube
 token.txt
+# la clave de Gemini tampoco
+gemini_key.txt
+gemini_api.txt
 *.key
 .env
 
