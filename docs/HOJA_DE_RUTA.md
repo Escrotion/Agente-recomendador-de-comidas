@@ -19,9 +19,11 @@ Lista de ideas del proyecto. Se marcan con [x] conforme se van terminando.
 - [x] `/editar` un plato: cualquier dato, y si cambia el nombre se conservan su historial y lo aprendido
 - [x] Más variedad: cada plato tiene un tipo (bocadillo, pasta…) y los del mismo tipo bajan si has comido de ese tipo en los últimos 3 días
 - [x] Separar «elegido» de «comido»: al elegir se confirma con ✅ / ❌; si no contestas, se pregunta una vez a las 3 h y a las 48 h se da por comido
+- [x] Gemini gratis para entender frases: primero las reglas y Gemini solo rellena los huecos, con un reintento y las reglas de respaldo si falla
+- [x] Recomendar directamente si la frase dice algo de hambre, cansancio o prisa (lo demás se supone normal) y botón «Ajustar»
 
 ## Pendiente
 
 - [ ] Funcionar con el PC apagado (servidor gratuito) · descartado de momento: Oracle pide tarjeta
 - [ ] Arranque automático del bot al encender el PC · de momento a mano: doble clic en scripts\iniciar_bot.vbs
-- [ ] Gemini gratis para entender cualquier frase o proponer platos
+- [ ] Que Gemini proponga platos nuevos
