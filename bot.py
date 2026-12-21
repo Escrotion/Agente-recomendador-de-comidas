@@ -8,6 +8,7 @@
 #   2. py bot.py  (o doble clic en scripts\iniciar_bot.vbs para arrancarlo sin ventana)
 #   3. En Telegram, escribe /start a tu bot. El primero que lo haga queda como dueño.
 
+import asyncio
 import json
 import logging
 from datetime import date, datetime, time
@@ -24,6 +25,7 @@ from telegram.ext import (
     filters,
 )
 
+from gemini import completar_huecos, hace_falta_gemini, interpretar_con_gemini
 from interpretar import (interpretar_descripcion, interpretar_despensa, leer_hora, momento_por_hora,
                          separar_cosas)
 
@@ -285,10 +287,12 @@ def resumen_entendido(datos):
     nombres = {clave: textos for clave, _, textos in PREGUNTAS}
     etiquetas = {"hambre": "hambre", "cansancio": "cansancio", "rapidez": "prisa"}
     momento = datos["momento"] + (" (por la hora)" if datos["momento_adivinado"] else "")
-    trozos = [momento]
+    con_ia = datos.get("con_ia", [])   # los datos que ha puesto Gemini
+    trozos = [momento + (" (con IA)" if "momento" in con_ia else "")]
     for clave in ("hambre", "cansancio", "rapidez"):
         if datos[clave] is not None:
-            trozos.append(f"{etiquetas[clave]}: {nombres[clave][datos[clave] - 1].lower()}")
+            marca = " (con IA)" if clave in con_ia else ""
+            trozos.append(f"{etiquetas[clave]}: {nombres[clave][datos[clave] - 1].lower()}{marca}")
     return "Entendido: " + ", ".join(trozos) + ".\n\n"
 
 # cuando se escribe una frase normal (no un comando)
@@ -316,6 +320,9 @@ async def texto_libre(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(respuesta)
         return
     datos = interpretar_descripcion(texto)
+    if hace_falta_gemini(datos):
+        # en un hilo aparte, para que el bot no se quede parado mientras espera la respuesta
+        datos = completar_huecos(datos, await asyncio.to_thread(interpretar_con_gemini, texto))
     ud = context.user_data
     ud.clear()
     for clave in ("momento", "hambre", "cansancio", "rapidez"):
