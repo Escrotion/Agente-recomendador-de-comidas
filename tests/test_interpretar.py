@@ -23,6 +23,16 @@ CASOS = [
     ("algo fácil que llene", "cena", 3, 3, None),
     ("NO TENGO HAMBRE, ALMUERZO", "comida", 1, None, None),
     ("voy con prisa", "cena", None, None, 3),
+    ("me muero de hambre", "cena", 3, None, None),
+    ("me muero de ganas de comer", "cena", 3, None, None),
+    ("estoy famélico", "cena", 3, None, None),
+    ("me rugen las tripas", "cena", 3, None, None),
+    ("tengo el estómago rugiendo", "cena", 3, None, None),
+    ("rugiendo el estómago", "cena", 3, None, None),
+    ("no me muero de hambre", "cena", 1, None, None),
+    ("no estoy famélica", "cena", 1, None, None),
+    ("no me rugen las tripas", "cena", 1, None, None),
+    ("no tengo hambre", "cena", 1, None, None),
     ("hola", "cena", None, None, None),
 ]
 

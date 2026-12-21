@@ -7,6 +7,7 @@
 
 import json
 import logging
+import time
 import urllib.error
 import urllib.request
 from datetime import date
@@ -18,7 +19,10 @@ RUTA_CLAVE = Path(__file__).resolve().parent / "gemini_key.txt"
 MODELO = "gemini-3.5-flash-lite"
 URL = f"https://generativelanguage.googleapis.com/v1beta/models/{MODELO}:generateContent"
 
-SEGUNDOS_MAXIMOS = 6
+SEGUNDOS_MAXIMOS = 6          # lo que se espera a cada intento
+SEGUNDOS_EN_TOTAL = 10        # entre los dos intentos
+PAUSA_REINTENTO = 1
+ERRORES_PASAJEROS = (500, 502, 503, 504)
 LLAMADAS_POR_DIA = 200
 LETRAS_MAXIMAS = 500
 
@@ -72,7 +76,7 @@ def gastar_llamada():
 
 
 # hace la peticion a Gemini y devuelve la respuesta completa (lanza una excepcion si falla)
-def llamar_api(texto, clave):
+def llamar_api(texto, clave, segundos=SEGUNDOS_MAXIMOS):
     # sin temperatura: los modelos actuales ya no la tienen en cuenta
     cuerpo = {
         "systemInstruction": {"parts": [{"text": INSTRUCCIONES}]},
@@ -86,8 +90,29 @@ def llamar_api(texto, clave):
         headers={"Content-Type": "application/json", "x-goog-api-key": clave},
         method="POST",
     )
-    with urllib.request.urlopen(peticion, timeout=SEGUNDOS_MAXIMOS) as respuesta:
+    with urllib.request.urlopen(peticion, timeout=segundos) as respuesta:
         return json.loads(respuesta.read().decode("utf-8"))
+
+
+# fallos que suelen arreglarse solos: Google saturado, tiempo agotado o un corte de red
+# (la cuota agotada, 429, no: insistir no sirve de nada)
+def es_pasajero(error):
+    if isinstance(error, urllib.error.HTTPError):
+        return error.code in ERRORES_PASAJEROS
+    return isinstance(error, (urllib.error.URLError, TimeoutError, ConnectionError))
+
+
+# llama a Gemini y, si el fallo es pasajero, lo reintenta una sola vez
+def llamar_con_reintento(texto, clave):
+    inicio = time.monotonic()
+    try:
+        return llamar_api(texto, clave)
+    except Exception as error:
+        if not es_pasajero(error) or not gastar_llamada():
+            raise
+    time.sleep(PAUSA_REINTENTO)
+    quedan = SEGUNDOS_EN_TOTAL - (time.monotonic() - inicio)
+    return llamar_api(texto, clave, max(1, min(SEGUNDOS_MAXIMOS, quedan)))
 
 
 # saca los 4 datos de la respuesta; lanza ValueError si hay algo que no cuadra
@@ -119,7 +144,7 @@ def interpretar_con_gemini(texto):
         if not gastar_llamada():
             registro.warning("Gemini no usado: limite diario de %d llamadas", LLAMADAS_POR_DIA)
             return None
-        return validar_respuesta(llamar_api(texto, clave))
+        return validar_respuesta(llamar_con_reintento(texto, clave))
     except urllib.error.HTTPError as error:
         registro.warning("Gemini no disponible: error HTTP %s", error.code)
     except Exception as error:

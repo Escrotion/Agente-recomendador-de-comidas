@@ -23,7 +23,9 @@ REGLAS_MOMENTO = [
 REGLAS_HAMBRE = [
     (r"algo de hambre|un poco de hambre|hambre normal|algo de apetito", 2),
     (r"poca hambre|poco hambre|sin hambre|nada de hambre|algo ligero|\bliger[oa]\b|picar algo|\bpicar\b|poco apetito", 1),
-    (r"much[ai]sima hambre|mucha hambre|bastante hambre|hambre de lobo|muert[oa] de hambre|hambrient[oa]|hambron|contundente|que llene|me comeria", 3),
+    (r"much[ai]sima hambre|mucha hambre|bastante hambre|hambre de lobo|muert[oa] de hambre|hambrient[oa]|hambron|contundente|que llene|me comeria"
+     r"|muero de hambre|muero de ganas de comer|famelic"
+     r"|\b(estomago|tripas?|barriga)\b.*\brug|\brug\w*.*\b(estomago|tripas?|barriga)\b", 3),
     (r"\bhambre\b|apetito", 2),
 ]
 
@@ -46,7 +48,7 @@ NEGACION = r"\b(no|nada|ni)\b(?:\s+\w+){0,3}?\s+"
 
 # si se niega el hambre, el cansancio o la prisa, el valor pasa a ser 1
 CLAVES_NEGABLES = {
-    "hambre": r"(?:hambre|apetito)",
+    "hambre": r"(?:hambre|apetito|famelic|rug|muero de ganas de comer)",
     "cansancio": r"(?:cansad|agotad|reventad)",
     "rapidez": r"(?:prisa|rapid)",
 }

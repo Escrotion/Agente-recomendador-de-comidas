@@ -55,7 +55,7 @@ La primera persona que escribe `/start` al bot queda como su dueña; el bot no r
 
 | Comando | Qué hace |
 |---|---|
-| *(frase normal)* | «quiero cenar algo rápido»: te recomienda y pregunta lo que falte |
+| *(frase normal)* | «quiero cenar algo rápido»: te recomienda directamente; lo que no digas lo da por normal y se cambia con «⚙️ Ajustar» |
 | `/comer` | recomendación con botones |
 | `/nueva` | añadir un plato al catálogo |
 | `/platos` | ver todos los platos (↑ / ↓ según lo aprendido) |

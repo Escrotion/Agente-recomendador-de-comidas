@@ -10,7 +10,7 @@ import urllib.error
 from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -45,6 +45,7 @@ def probar(respuesta=None, error=None, clave=CLAVE, frase=FRASE, llamadas=0):
             if clave is not None:
                 ruta.write_text(clave, encoding="utf-8")
             with patch.object(gemini, "RUTA_CLAVE", ruta), \
+                    patch("gemini.time.sleep"), \
                     patch("gemini.urllib.request.urlopen") as urlopen:
                 if error:
                     urlopen.side_effect = error
@@ -112,6 +113,30 @@ def test_fallos_de_red_y_cuota():
     assert "429" in probar(error=error_http(429))[2]
 
 
+# urlopen falla con "error" la primera vez y responde bien la segunda
+def segundo_intento_bueno(error):
+    buena = MagicMock()
+    buena.__enter__.return_value.read.return_value = json.dumps(respuesta_con(datos_json(hambre=3))).encode()
+    return [error, buena]
+
+
+def test_reintenta_una_vez_si_el_fallo_es_pasajero():
+    for fallo in (error_http(503), TimeoutError(), urllib.error.URLError("corte"), ConnectionResetError()):
+        resultado, urlopen, log = probar(error=segundo_intento_bueno(fallo))
+        assert resultado["hambre"] == 3 and urlopen.call_count == 2 and log == "", fallo
+        resultado, urlopen, _ = probar(error=fallo)
+        assert resultado is None and urlopen.call_count == 2, fallo   # nunca un tercero
+
+
+def test_no_reintenta_si_no_sirve_de_nada():
+    for codigo in (400, 401, 403, 404, 429):
+        _, urlopen, _ = probar(error=error_http(codigo))
+        assert urlopen.call_count == 1, codigo
+    # el reintento tambien cuenta para el limite diario
+    _, urlopen, _ = probar(error=error_http(503), llamadas=gemini.LLAMADAS_POR_DIA - 1)
+    assert urlopen.call_count == 1
+
+
 def test_sin_clave_no_llama():
     for clave in (None, "", "  \n"):
         resultado, urlopen, _ = probar(respuesta_con(datos_json(hambre=3)), clave=clave)
@@ -153,36 +178,98 @@ def test_cuando_hace_falta():
     assert not gemini.hace_falta_gemini(interpretar_descripcion("estoy reventado, algo rápido", ahora=NOCHE))
 
 
-# manda una frase al bot (sin Telegram) y devuelve (respuesta del bot, simulacro de Gemini)
-def escribir_al_bot(frase, de_gemini):
-    responder = AsyncMock()
-    update = SimpleNamespace(message=SimpleNamespace(text=frase, reply_text=responder))
-    contexto = SimpleNamespace(user_data={})
-    with patch.object(bot, "es_dueno", return_value=True), \
-            patch.object(bot, "interpretar_con_gemini", return_value=de_gemini) as simulacro:
-        asyncio.run(bot.texto_libre(update, contexto))
-    return responder.call_args.args[0], simulacro
+PLATOS = [{"nombre": f"plato {i}", "momento": m, "saciedad": 2, "tiempo": 1, "esfuerzo": 1, "gusto": 8,
+           "tipo": "otro", "ingredientes": []} for i, m in enumerate(["desayuno", "comida", "cena"])]
 
 
-def test_bot_usa_gemini_y_lo_dice():
-    texto, simulacro = escribir_al_bot("me comería una vaca, voy a cenar",
-                                       {"momento": None, "hambre": 1, "cansancio": 3, "rapidez": None})
-    simulacro.assert_called_once_with("me comería una vaca, voy a cenar")
-    # el hambre (mucha) es de las reglas; el cansancio, de Gemini
-    assert "cena, hambre: mucha, cansancio: mucho (con IA)." in texto
-    assert "prisa tienes" in texto
+# el bot sin Telegram, con un catalogo de prueba en una carpeta temporal (no toca tus datos)
+class BotDePrueba:
+    def __init__(self, de_gemini=None):
+        self.ud = {}
+        self.de_gemini = de_gemini
+
+    def ejecutar(self, funcion, update):
+        with tempfile.TemporaryDirectory() as carpeta:
+            carpeta = Path(carpeta)
+            (carpeta / "comidas.json").write_text(json.dumps(PLATOS), encoding="utf-8")
+            with patch.multiple(bot, RUTA_COMIDAS=carpeta / "comidas.json", RUTA_HISTORIAL=carpeta / "h.json",
+                                RUTA_PREFERENCIAS=carpeta / "p.json", RUTA_DESPENSA=carpeta / "d.json"), \
+                    patch.object(bot, "es_dueno", return_value=True), \
+                    patch.object(bot, "interpretar_con_gemini", return_value=self.de_gemini) as self.gemini:
+                asyncio.run(funcion(update, SimpleNamespace(user_data=self.ud)))
+
+    def guardar_respuesta(self, llamada):
+        self.texto = llamada.args[0]
+        teclado = llamada.kwargs.get("reply_markup")
+        self.botones = [b.callback_data for fila in teclado.inline_keyboard for b in fila] if teclado else []
+
+    def escribir(self, frase):
+        responder = AsyncMock()
+        self.ejecutar(bot.texto_libre, SimpleNamespace(message=SimpleNamespace(text=frase, reply_text=responder)))
+        self.guardar_respuesta(responder.call_args)
+
+    def pulsar(self, dato):
+        query = SimpleNamespace(data=dato, answer=AsyncMock(), edit_message_text=AsyncMock())
+        self.ejecutar(bot.boton, SimpleNamespace(callback_query=query))
+        self.guardar_respuesta(query.edit_message_text.call_args)
+
+
+def test_bot_usa_gemini_y_recomienda_directamente():
+    b = BotDePrueba({"momento": None, "hambre": 1, "cansancio": 3, "rapidez": None})
+    b.escribir("me comería una vaca, voy a cenar")
+    b.gemini.assert_called_once_with("me comería una vaca, voy a cenar")
+    # el hambre (mucha) es de las reglas; el cansancio, de Gemini; la prisa no se ha dicho
+    assert "Entendido: cena, hambre: mucha, cansancio: mucho (con IA), prisa: normal (supuesto)." in b.texto
+    assert "Te recomiendo" in b.texto and "aj" in b.botones
 
 
 def test_bot_no_llama_si_las_reglas_bastan():
-    texto, simulacro = escribir_al_bot("quiero cenar algo rápido, estoy reventado", None)
-    assert not simulacro.called and "(con IA)" not in texto
+    b = BotDePrueba()
+    b.escribir("quiero cenar algo rápido, estoy reventado")
+    assert not b.gemini.called and "(con IA)" not in b.texto
+    assert "hambre: normal (supuesto), cansancio: mucho, prisa: mucha." in b.texto and "Te recomiendo" in b.texto
 
 
-def test_bot_sigue_igual_si_gemini_falla():
-    texto, simulacro = escribir_al_bot("quiero cenar", None)
-    assert simulacro.called
-    assert texto.startswith("Entendido: cena.") and "hambre tienes" in texto
+def test_bot_recomienda_aunque_gemini_falle():
+    b = BotDePrueba(None)
+    b.escribir("cenar algo rápido")
+    assert b.gemini.called
+    assert "hambre: normal (supuesto), cansancio: medio (supuesto), prisa: mucha." in b.texto
+    assert "Te recomiendo" in b.texto
 
+
+def test_bot_pregunta_si_no_se_dice_nada():
+    for frase in ("hola", "quiero cenar"):
+        b = BotDePrueba(None)
+        b.escribir(frase)
+        assert "¿Cuánta hambre tienes?" in b.texto and "supuesto" not in b.texto
+    for dato in ("p:0:3", "p:1:1", "p:2:2"):
+        b.pulsar(dato)
+    assert "Te recomiendo" in b.texto and "aj" not in b.botones
+
+
+def test_ajustar():
+    b = BotDePrueba({"momento": None, "hambre": None, "cansancio": None, "rapidez": 3})
+    b.escribir("cenar, me muero de hambre")
+    b.pulsar("aj")
+    assert b.botones == ["aj:0", "aj:1", "aj:2", "aj:volver"]
+    b.pulsar("aj:1")
+    assert b.texto == "¿Cuánto cansancio tienes?" and b.botones == ["aj:1:1", "aj:1:2", "aj:1:3"]
+    b.pulsar("aj:1:3")
+    assert b.ud["cansancio"] == 3 and b.ud["momento"] == "cena"
+    assert "hambre: mucha, cansancio: mucho, prisa: mucha (con IA)." in b.texto and "Te recomiendo" in b.texto
+    b.pulsar("aj:2:1")
+    assert "prisa: sin prisa." in b.texto and "con IA" not in b.texto
+    b.pulsar("aj:volver")
+    assert "Te recomiendo" in b.texto and "aj" in b.botones
+
+
+def test_ajustar_caducado_y_comer_sigue_con_preguntas():
+    b = BotDePrueba()
+    b.pulsar("aj:1:3")
+    assert "caducado" in b.texto and b.ud == {}
+    b.pulsar("m:cena")
+    assert "¿Cuánta hambre tienes?" in b.texto
 
 if __name__ == "__main__":
     tests = [f for nombre, f in list(globals().items()) if nombre.startswith("test_")]
