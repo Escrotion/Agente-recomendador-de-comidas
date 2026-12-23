@@ -24,3 +24,9 @@ __pycache__/
 
 # lo que falta en la despensa (dato personal)
 data/despensa.json
+
+# el md con lo personal
+docs/agente_comidas.md
+
+# version antigua del interprete, solo en el PC
+antiguo/

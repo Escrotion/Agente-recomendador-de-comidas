@@ -108,4 +108,3 @@ py tests/test_gemini.py
   configuración del bot también se guardan en `data/`, pero no se suben a GitHub.
 - `docs/`: documentación y [hoja de ruta](docs/HOJA_DE_RUTA.md).
 - `scripts/`: arranque del bot sin ventana y prueba de la clave de Gemini.
-- `antiguo/`: versión anterior del intérprete, ya sin uso.
